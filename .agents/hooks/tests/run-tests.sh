@@ -61,6 +61,9 @@ TMP=$(mktemp -d)
 trap 'rm -r "$TMP"' EXIT
 printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"hi"}' > "$TMP/without.jsonl"
 printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"/Users/mini/.gemini/config/skills/pr-walkthrough/SKILL.md\""}}]}' > "$TMP/with.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"view_file","args":{"AbsolutePath":"/Users/mini/.gemini/config/skills/pr-walkthrough/references/walkthrough-template.md"}}]}' > "$TMP/with-template.jsonl"
+printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"<command-name>/pr-walkthrough</command-name>"}' > "$TMP/with-cmd.jsonl"
+printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"please check skills/pr-walkthrough/SKILL.md later"}' > "$TMP/mention-only.jsonl"
 pr_payload() {  # $1 command, $2 transcript
   printf '{"toolCall":{"name":"run_command","args":{"CommandLine":%s}},"transcriptPath":"%s"}' "$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" "$2"
 }
@@ -84,6 +87,19 @@ check "quoted title mentions -h" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr c
 check "help on another command" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --body-file b.md && ls -h' "$TMP/without.jsonl")"
 check "semicolon inside quoted title" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --title "a;b" --body-file f' "$TMP/without.jsonl")"
 check "single-quoted double-quote does not bypass guard" "deny" "$PR_WALKTHROUGH" "$(pr_payload "echo 'say \"' && gh pr create --title \"x\" --body-file b.md" "$TMP/without.jsonl")"
+check "nested command substitution edit" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit $(gh pr view --json number -q .number) --body-file b.md' "$TMP/without.jsonl")"
+check "nested command substitution create" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'echo $(gh pr create --fill)' "$TMP/without.jsonl")"
+check "comment mentioning gh pr create allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'echo ok # gh pr create --fill' "$TMP/without.jsonl")"
+check "comment mentioning -h does not bypass" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --body-file b.md # fix -h' "$TMP/without.jsonl")"
+check "pr edit -b flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 -b "new body"' "$TMP/without.jsonl")"
+check "pr edit --body flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body "new body"' "$TMP/without.jsonl")"
+check "pr edit --body= flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body="new body"' "$TMP/without.jsonl")"
+check "pr edit --body-file= flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body-file=b.md' "$TMP/without.jsonl")"
+check "pr create with view_file template" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/with-template.jsonl")"
+check "pr create with slash command tag" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/with-cmd.jsonl")"
+check "plain mention without tool call still denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/mention-only.jsonl")"
+check "missing transcriptPath denied" "deny" "$PR_WALKTHROUGH" '{"toolCall":{"name":"run_command","args":{"CommandLine":"gh pr create --fill"}}}'
+check "non-existent transcriptPath denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --fill' "$TMP/does-not-exist.jsonl")"
 check "null toolCall fails open cleanly" "allow" "$PR_WALKTHROUGH" '{"toolCall":null}'
 check "pr-walkthrough invalid input fails open" "allow" "$PR_WALKTHROUGH" 'not-json'
 

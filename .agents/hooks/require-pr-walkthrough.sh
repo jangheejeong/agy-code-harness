@@ -8,7 +8,7 @@
 # - `gh api -X PATCH .../pulls/N -f body=...` 처럼 gh api 로 본문을 바꾸는 우회는 보지 않는다.
 # - 서브에이전트에서 실행돼도 훅이 받는 transcriptPath 는 해당 실행 컨텍스트의 기록이다.
 #   서브에이전트에서 PR 을 생성할 때 메인 세션에서만 pr-walkthrough 를 실행했다면 차단될 수 있다.
-# - 대화 기록에 pr-walkthrough 스킬 파일 참조 문자열이 있기만 하면 통과한다(호출 대상 PR 은 구분하지 않는다).
+# - 대화 기록에 pr-walkthrough 스킬 읽기 흔적이 있기만 하면 통과한다(호출 대상 PR 은 구분하지 않는다).
 # - 따옴표 안을 비우므로 `bash -c "gh pr create ..."` 는 보지 않는다. heredoc 본문의 홑따옴표 개수가
 #   홀수면 뒤따르는 명령이 따옴표 구간으로 잘못 묶여 빠질 수 있다.
 # - `gh pr -R o/r create` 처럼 하위 명령 앞에 옵션이 오거나, `-bx` 처럼 옵션과 값이 붙은 형태는 보지 않는다.
@@ -79,17 +79,28 @@ except Exception:
 
 CMD=$(read_field command)
 [ -z "$CMD" ] && allow
-TRANSCRIPT=$(read_field transcript)
+
+# Fast-path: 일반 명령(git status, ls 등)은 gh 나 줄 이어쓰기가 없으면 즉시 통과한다.
+case "$CMD" in
+  *gh*|*\\*) ;;
+  *) allow ;;
+esac
 
 # 판별 전에 명령 문자열을 한 번 정리한다.
 # 1) 줄 끝 `\` 이어쓰기를 합친다. 2) 따옴표 안 문자열을 왼쪽부터 한 번에 비운다(여러 줄 포함).
-# 3) 줄바꿈·;·&·| 를 명령 구분으로 보고 한 줄에 한 조각씩 나눈다.
-# 따옴표 안을 먼저 비우므로 커밋 메시지·제목 속 글자에는 반응하지 않는다.
+# 3) 셸 `#` 주석을 제거한다. 4) 명령 치환($(..), <(..), `..`)은 바깥과 분리해 둘 다 검사한다.
+# 5) 줄바꿈·;·&·| 를 명령 구분으로 보고 한 줄에 한 조각씩 나눈다.
 command_segments() {
   if command -v perl >/dev/null 2>&1; then
     printf '%s' "$CMD" | perl -0777 -pe '
       s/\\\n/ /g;
       s/"(?:[^"\\]|\\.)*"|\x27[^\x27]*\x27/""/gs;
+      s/(?:^|[ \t])#[^\n]*//gm;
+      my @extra;
+      while (s/\$\(([^()]*)\)/ /g) { push @extra, $1; }
+      while (s/[<>]\(([^()]*)\)/ /g) { push @extra, $1; }
+      while (s/`([^`]*)`/ /g) { push @extra, $1; }
+      $_ .= "\n" . join("\n", @extra) if @extra;
       s/[;&|]/\n/g;
     '
   else
@@ -102,19 +113,20 @@ command_segments() {
 GH_PR_PREFIX='(^|[[:space:](`])([^[:space:]()`]*/)?gh[[:space:]]+pr[[:space:]]+'
 
 gh_pr_calls() {
-  command_segments | grep -E "$GH_PR_PREFIX" | sed -E "s#.*${GH_PR_PREFIX}#gh pr #"
+  command_segments | grep -E -- "$GH_PR_PREFIX" | sed -E "s#.*${GH_PR_PREFIX}#gh pr #"
 }
 
 writes_pr_body() {
   local call sub
   while IFS= read -r call; do
+    [ -z "$call" ] && continue
     # 도움말 요청은 그 gh 호출 안에서만 본다(다른 명령의 -h 는 무시).
-    printf '%s' "$call" | grep -Eq '[[:space:]](--help|-h)([[:space:]]|$)' && continue
+    printf '%s' "$call" | grep -Eq -- '[[:space:]](--help|-h)([[:space:]]|$)' && continue
     sub=$(printf '%s' "$call" | awk '{print $3}')
     case "$sub" in
       create|new) return 0 ;;
       edit)
-        printf '%s' "$call" | grep -Eq '[[:space:]](--body|--body-file|-b|-F)([[:space:]=]|$)' && return 0
+        printf '%s' "$call" | grep -Eq -- '[[:space:]](--body|--body-file|-b|-F)([[:space:]=]|$)' && return 0
         ;;
     esac
   done <<EOF
@@ -124,8 +136,10 @@ EOF
 }
 
 pr_walkthrough_used() {
-  [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || return 1
-  grep -Eq 'skills/pr-walkthrough/(SKILL\.md|references/walkthrough-template\.md)|<command-name>/?pr-walkthrough</command-name>' "$TRANSCRIPT"
+  local transcript
+  transcript=$(read_field transcript)
+  [ -n "$transcript" ] && [ -f "$transcript" ] || return 1
+  LC_ALL=C grep -Eq -- '"name"[[:space:]]*:[[:space:]]*"(read_file|view_file)".*skills/pr-walkthrough/(SKILL\.md|references/walkthrough-template\.md)|<command-name>/?pr-walkthrough</command-name>' "$transcript"
 }
 
 writes_pr_body || allow

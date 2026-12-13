@@ -119,7 +119,8 @@ class ContractTests(unittest.TestCase):
             ],
         )
         for cmd in commands:
-            hook_path = ROOT / ".agents" / cmd.lstrip("./")
+            rel = cmd[2:] if cmd.startswith("./") else cmd
+            hook_path = ROOT / ".agents" / rel
             self.assertTrue(hook_path.is_file(), f"missing hook: {hook_path}")
             self.assertTrue(os.access(hook_path, os.X_OK), f"hook not executable: {hook_path}")
 
