@@ -23,7 +23,7 @@ SKILLS = (
     "pr-walkthrough",
     "frontend-design",
 )
-SAFETY_HOOKS = ("block-destructive", "protect-secrets")
+SAFETY_HOOKS = ("block-destructive", "protect-secrets", "require-pr-walkthrough")
 HOOK_GROUP_NAME = "agy-harness-safety"
 
 

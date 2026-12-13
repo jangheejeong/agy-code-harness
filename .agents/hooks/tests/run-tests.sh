@@ -4,6 +4,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 BLOCK="$ROOT/.agents/hooks/block-destructive.sh"
 SECRETS="$ROOT/.agents/hooks/protect-secrets.sh"
+PR_WALKTHROUGH="$ROOT/.agents/hooks/require-pr-walkthrough.sh"
 passed=0
 failed=0
 
@@ -55,6 +56,36 @@ check "env template" "allow" "$SECRETS" '{"toolCall":{"name":"write_file","args"
 check "credential docs" "allow" "$SECRETS" '{"toolCall":{"name":"write_file","args":{"Path":"/tmp/credentials.md"}}}'
 check "source token name" "allow" "$SECRETS" '{"toolCall":{"name":"edit_file","args":{"Path":"/tmp/token_service.py"}}}'
 check "ordinary source" "allow" "$SECRETS" '{"toolCall":{"name":"replace_file_content","args":{"TargetFile":"/tmp/service.py"}}}'
+
+TMP=$(mktemp -d)
+trap 'rm -r "$TMP"' EXIT
+printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"hi"}' > "$TMP/without.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"/Users/mini/.gemini/config/skills/pr-walkthrough/SKILL.md\""}}]}' > "$TMP/with.jsonl"
+pr_payload() {  # $1 command, $2 transcript
+  printf '{"toolCall":{"name":"run_command","args":{"CommandLine":%s}},"transcriptPath":"%s"}' "$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" "$2"
+}
+
+check "pr create without pr-walkthrough" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/without.jsonl")"
+check "pr new alias without pr-walkthrough" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr new --title x --body-file b.md' "$TMP/without.jsonl")"
+check "pr edit body-file without pr-walkthrough" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body-file b.md' "$TMP/without.jsonl")"
+check "pr edit after push" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'git push origin x && gh pr edit 3 -F b.md' "$TMP/without.jsonl")"
+check "pr create with pr-walkthrough" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/with.jsonl")"
+check "pr create help" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --help' "$TMP/without.jsonl")"
+check "pr edit title only" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --title "use -b flag"' "$TMP/without.jsonl")"
+check "commit message mentions pr create" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'git commit -m "docs: gh pr create usage"' "$TMP/without.jsonl")"
+check "pr view" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr view 12 --json body' "$TMP/without.jsonl")"
+check "rtk prefix" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'rtk gh pr create --fill' "$TMP/without.jsonl")"
+check "absolute gh path" "deny" "$PR_WALKTHROUGH" "$(pr_payload '/opt/homebrew/bin/gh pr create --fill' "$TMP/without.jsonl")"
+check "command builtin prefix" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'command gh pr create --fill' "$TMP/without.jsonl")"
+check "env var prefix" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'GH_REPO=o/r gh pr create --fill' "$TMP/without.jsonl")"
+check "line continuation body" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'gh pr edit 12 --title x \\\n  --body-file b.md' "$TMP/without.jsonl")"
+check "heredoc body mentions -h" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'gh pr create --body-file - <<EOF\nCLI 에 -h 옵션 추가\nEOF' "$TMP/without.jsonl")"
+check "quoted title mentions -h" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title "fix -h flag" --body-file b.md' "$TMP/without.jsonl")"
+check "help on another command" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --body-file b.md && ls -h' "$TMP/without.jsonl")"
+check "semicolon inside quoted title" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --title "a;b" --body-file f' "$TMP/without.jsonl")"
+check "single-quoted double-quote does not bypass guard" "deny" "$PR_WALKTHROUGH" "$(pr_payload "echo 'say \"' && gh pr create --title \"x\" --body-file b.md" "$TMP/without.jsonl")"
+check "null toolCall fails open cleanly" "allow" "$PR_WALKTHROUGH" '{"toolCall":null}'
+check "pr-walkthrough invalid input fails open" "allow" "$PR_WALKTHROUGH" 'not-json'
 
 printf '%s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

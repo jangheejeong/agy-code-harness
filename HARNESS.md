@@ -22,7 +22,7 @@
 
 ### `work`
 
-`coder`가 승인된 Phase 하나만 구현하고 관련 테스트를 실행합니다. 로그가 길거나 별도의 검증 관점이 필요한 경우에만 `tester`를 호출합니다. `coder`와 `tester`는 커밋이나 푸시를 하지 않습니다.
+`coder`가 승인된 Phase 하나만 구현하고 관련 테스트를 실행합니다. 테스트가 통과하면 같은 `coder`가 이번 Phase에서 바뀐 코드에 한해 리팩토링 패스를 한 번 수행합니다. 사소한 diff와 리뷰 수정 회차에는 건너뜁니다. 로그가 길거나 별도의 검증 관점이 필요한 경우에만 `tester`를 호출합니다. `coder`와 `tester`는 커밋이나 푸시를 하지 않습니다.
 
 ### `review`
 
@@ -37,7 +37,7 @@
 
 ### `pr-walkthrough`
 
-GitHub PR이나 로컬 브랜치 diff를 사람 리뷰어가 빠르게 이해할 수 있도록 읽기 전용 워크스루(TL;DR, Mermaid 흐름도, 의존성 순서 가이드 투어, 위험 태그 핫스팟, 미검증 갭)를 Antigravity Markdown 아티팩트로 작성합니다. `review`의 승인 판정을 대체하거나 코드를 수정하지 않으며, `gh pr comment` 게시도 사용자가 명시적으로 요청할 때만 수행합니다.
+GitHub PR이나 로컬 브랜치 diff를 사람 리뷰어가 빠르게 이해할 수 있도록 CodeRabbit 워크스루 구조(Walkthrough → 마이그레이션 → Changes → Sequence Diagram(s) → Estimated code review effort → 봐 주셨으면 하는 곳 → 배포)로 한국어 설명을 작성합니다. `review`의 승인 판정을 대체하거나 코드를 수정하지 않으며, PR 본문 반영은 사용자 확인 후 `--body-file`로만 수행합니다.
 
 ### `frontend-design`
 
@@ -45,7 +45,7 @@ GitHub PR이나 로컬 브랜치 diff를 사람 리뷰어가 빠르게 이해할
 
 ### `release`
 
-사용자가 명시적으로 요청한 경우에만 `documenter`, 커밋, 푸시, PR 준비를 수행합니다. 리뷰를 우회하거나 자동으로 머지하지 않습니다.
+사용자가 명시적으로 요청한 경우에만 `documenter`, 커밋, 푸시, PR 준비를 수행합니다. PR 본문은 `pr-walkthrough`로 작성해 `--body-file`로 넘깁니다. 리뷰를 우회하거나 자동으로 머지하지 않습니다.
 
 ---
 
@@ -83,12 +83,13 @@ GitHub PR이나 로컬 브랜치 diff를 사람 리뷰어가 빠르게 이해할
 
 ## 안전 훅
 
-기본 설정(`.agents/hooks.json`의 `agy-harness-safety`)에는 두 개의 `PreToolUse` 훅만 있습니다.
+기본 설정(`.agents/hooks.json`의 `agy-harness-safety`)에는 세 개의 `PreToolUse` 훅만 있습니다.
 
 - `block-destructive.sh` (`matcher: "run_command"`): 광범위한 삭제(`rm -rf /`, `$HOME`, 시스템 경로), 강제 Git 푸시(`--force`, `-f`, `+refspec`), `git reset --hard origin/*`, 물리 디스크 `dd`를 차단합니다.
 - `protect-secrets.sh` (`matcher: "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"`): `.env`, 개인키, credentials, `mcp_config.json` 같은 비밀 파일 쓰기를 차단합니다.
+- `require-pr-walkthrough.sh` (`matcher: "run_command"`): 같은 세션에서 `pr-walkthrough` 스킬을 실행하지 않았으면 `gh pr create`/`gh pr new`와 본문을 바꾸는 `gh pr edit`를 차단합니다. `gh api`로 본문을 바꾸는 경우는 보지 않습니다.
 
-두 훅은 Antigravity `PreToolUse` JSON 계약을 따르며, 차단 시 `{"decision":"deny","reason":"..."}`, 통과 시 `{"decision":"allow"}`를 출력합니다. 안전 훅은 보조 가드이며 Antigravity의 권한 설정과 터미널 샌드박스를 대신하지 않습니다.
+세 훅은 Antigravity `PreToolUse` JSON 계약을 따르며, 차단 시 `{"decision":"deny","reason":"..."}`, 통과 시 `{"decision":"allow"}`를 출력합니다. 안전 훅은 보조 가드이며 Antigravity의 권한 설정과 터미널 샌드박스를 대신하지 않습니다.
 
 ---
 

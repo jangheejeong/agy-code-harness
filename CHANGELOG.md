@@ -11,3 +11,9 @@
 - `scripts/install.py`의 `exact_skill_dir_match`를 재귀적 비심볼릭 트리 및 SHA-256 해시 검증으로 확장해 다중 파일 스킬 디렉터리의 안전한 정리와 충돌 차단을 지원합니다.
 - `coder` 및 `reviewer` 에이전트에 SLAP(단일 추상화 수준)·Stepdown Rule 기반 가독성 지침(과잉 추상화 방지 포함)을 추가했습니다.
 - `anthropics/skills`의 `frontend-design` 스킬(`.agents/skills/frontend-design/`, Apache-2.0, 순수 Markdown, 총 8개 스킬)을 추가했습니다.
+
+## 2026-12-13
+
+- `require-pr-walkthrough.sh` 안전 훅을 추가해 같은 세션에서 `pr-walkthrough` 스킬을 거치지 않은 `gh pr create`/`gh pr new` 및 본문 수정 `gh pr edit`을 차단합니다(총 3개 안전 훅).
+- `pr-walkthrough` 스킬과 템플릿을 CodeRabbit 워크스루 구조(Walkthrough → 마이그레이션 → Changes → Sequence Diagram(s) → Estimated code review effort → 봐 주셨으면 하는 곳 → 배포)로 재구성하고 `--body-file` 기반 PR 본문 작성을 지원합니다.
+- `coder.md`와 `work` 스킬에 Phase 테스트 통과 후 1회 리팩토링 패스 규칙을 추가했습니다(사소한 diff·리뷰 수정 회차 제외, git 되돌리기 금지).
