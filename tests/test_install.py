@@ -51,7 +51,7 @@ class InstallTests(unittest.TestCase):
         first_bytes = hooks_path.read_bytes()
         second = self.install(workspace=False)
 
-        self.assertEqual(first["links_updated"], 17)
+        self.assertEqual(first["links_updated"], 19)
         self.assertEqual(first["hooks_config_updated"], 1)
         self.assertEqual(second["links_updated"], 0)
         self.assertEqual(second["hooks_config_updated"], 0)
@@ -156,7 +156,7 @@ class InstallTests(unittest.TestCase):
         result = self.install(workspace=True, dry_run=True)
 
         self.assertTrue(result["dry_run"])
-        self.assertEqual(result["links_updated"], 17)
+        self.assertEqual(result["links_updated"], 19)
         self.assertEqual(result["hooks_config_updated"], 1)
         self.assertEqual(result["backups"], [])
         self.assertEqual(hooks_path.read_text(), original)

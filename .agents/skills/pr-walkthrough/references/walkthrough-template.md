@@ -64,27 +64,27 @@ CodeRabbit 워크스루와 같은 Mermaid `sequenceDiagram` 으로 그린다.
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Gate
-  participant provision_partner_company
+  participant Partner as partner server
+  participant API as order-api
   participant DB
-  participant ServiceFront
-  Gate->>provision_partner_company: POST 회사 개설(partner_id, biz_no)
+  participant Payroll as payroll-api
+  Partner->>API: POST 회사 개설(partner_id, biz_no)
   rect rgba(66, 133, 244, 0.15)
-    Note over provision_partner_company: 이번 PR 에서 추가
-    alt 다른 경로로 급여 사용 중
-      provision_partner_company-->>Gate: 409 PAYROLL_SERVICE_IN_USE
-    else 이 제휴사 이력 없고 원래 관리자 아님
-      provision_partner_company-->>Gate: 409 PARTNER_SUBSCRIPTION_NOT_FOUND
+    Note over API: 이번 PR 에서 추가
+    alt 다른 경로로 급여를 이미 쓰는 회사
+      API-->>Partner: 409 SERVICE_IN_USE
+    else 이 제휴사 구독 이력이 없고 원래 관리자도 아님
+      API-->>Partner: 409 SUBSCRIPTION_NOT_FOUND
     else 검사 통과
-      provision_partner_company->>provision_partner_company: 저장 단계로 진행
+      API->>API: 저장 단계로 진행
     end
   end
-  provision_partner_company->>DB: 관리자·구독 저장 후 커밋
+  API->>DB: 관리자·구독 저장 후 커밋
   opt 급여 대행 구독인 경우
-    provision_partner_company->>ServiceFront: 급여 시작 요청
-    Note over ServiceFront: 실패해도 DB 저장은 유지
+    API->>Payroll: 급여 시작 요청
+    Note over Payroll: 실패해도 DB 저장은 유지
   end
-  provision_partner_company-->>Gate: 200 {company_id}
+  API-->>Partner: 200 {company_id}
 ```
 
 그림에 넣을 것:
@@ -95,17 +95,22 @@ sequenceDiagram
 - 이번 PR 에서 새로 생기거나 바뀐 단계는 `rect rgba(66, 133, 244, 0.15)` 로 감싸고 `Note` 로 "이번 PR 에서 추가/변경"이라고 적는다. 감싸지 않은 단계는 기존과 같다는 뜻이다.
   - 강조색은 `rgba(66, 133, 244, 0.15)` 만 쓴다. 불투명한 밝은 색(예: `rgb(255, 244, 214)` 노란색)은 GitHub 다크 모드에서 밝은 글자와 겹쳐 읽히지 않는다. 이 반투명 파란색은 라이트·다크 배경 모두에서 글자가 보인다.
   - `rect` 안의 `Note` 는 "이번 PR 에서 추가/변경" 하나만 둔다. 글자가 있는 상자가 강조색 위에 여러 개 겹치면 읽기 어렵다. 그 밖의 바뀐 내용은 화살표 메시지와 `alt` 조건에 쓴다.
-- 화살표 메시지와 `alt` 조건은 "무엇을 하는지"를 업무 말로 쓴다. 그림 안에서는 DB 상태값·SQL 용어·쿼리 조건을 그대로 옮기지 않는다.
-  - 나쁜 예: `기한 지난 pending 건 조회 (최대 100)`, `pending → expired (조건부 UPDATE)`
-  - 좋은 예: `1시간 넘게 답 없는 요청 찾기 (한 번에 최대 100건)`, `아직 승인 대기일 때만 만료로 바꾸기`. 숫자는 코드의 실제 값을 옮기고, 뜻이 달라지게 줄이지 않는다.
-  - 리뷰어가 코드에서 찾아야 하는 함수·변수 이름은 Changes 표에 쓴다. 화살표 메시지에는 꼭 필요할 때만 괄호로 붙인다. 요청 입력값·응답 코드(아래 규칙)와 participant 이름은 이 제한의 예외다.
-- 요청에는 핵심 입력값을, 응답에는 상태 코드와 핵심 반환값을 적는다(예: `200 {company_id}`, `409 PAYROLL_SERVICE_IN_USE`).
+- participant 는 실제 리소스로 둔다: 서비스(저장소 이름), 외부 시스템(Slack·카카오·결제사), DB·큐, 사람. 파일·모듈·클래스·함수는 participant 로 쓰지 않는다. 한 서비스 안에서 함수끼리 넘기는 처리는 그 서비스의 자기 화살표(`API->>API`)로 그린다. 사람이 버튼을 누르는 단계는 `actor` 로 그린다.
+  - 나쁜 예: `participant render_blocks`, `participant link_parser` (같은 서비스 안의 함수가 리소스 자리에 있어 흐름이 어디서 어디로 가는지 안 보인다)
+  - 좋은 예: `participant Orchestrator`, `participant Bot as chat-api bot`, `participant Slack`, `actor Staff`, `participant Messenger as Customer messenger`
+- 화살표 메시지와 `alt` 조건은 "무엇을 하는지"를 업무 말로, 그 줄만 읽어도 뜻이 통하게 쓴다. 그림 안에서는 DB 상태값·SQL 용어·쿼리 조건을 그대로 옮기지 않는다. `+`·`=`·`·` 로 낱말을 잇거나 명사만 늘어놓지 않는다. 결과를 돌려주는 화살표는 "무엇을 돌려주는지"가 아니라 "무엇을 하는지"로 쓰고, 한 서비스 안이면 자기 화살표로 바꾼다.
+  - 나쁜 예(DB·SQL): `기한 지난 pending 건 조회 (최대 100)`, `pending → expired (조건부 UPDATE)`
+  - 좋은 예(DB·SQL): `1시간 넘게 답 없는 요청 찾기 (한 번에 최대 100건)`, `아직 승인 대기일 때만 만료로 바꾸기`. 숫자는 코드의 실제 값을 옮기고, 뜻이 달라지게 줄이지 않는다.
+  - 나쁜 예(기호 나열): `링크 걸 자리 찾기` → `주소 줄 뺀 글 + 이름 링크 자리`, `alt https 주소, 이름에 금지 글자·별표 없음`, `else 그 밖`
+  - 좋은 예(기호 나열): `답 안의 출처와 [이름](주소) 링크 찾기`, `alt 링크로 바꿔도 안전할 때 (https 주소 등 검사 통과)`, `출처는 주소 줄을 빼고 제목 글자에 링크 걸기`, `else 검사를 통과하지 못할 때`. 세부 판정 기준은 Walkthrough 에 쓴다.
+  - 리뷰어가 코드에서 찾아야 하는 함수·변수 이름은 Changes 표에 쓴다. 화살표 메시지에는 꼭 필요할 때만 괄호로 붙인다. 요청 입력값·응답 코드(아래 규칙)는 이 제한의 예외다.
+- 요청에는 핵심 입력값을, 응답에는 상태 코드와 핵심 반환값을 적는다(예: `200 {company_id}`, `409 SERVICE_IN_USE`).
 - 분기는 `alt 조건` / `else 조건` / `end`, 선택 단계는 `opt 조건` 으로 그린다. 조건은 코드의 실제 판정 기준을 쉬운 말로 옮긴다.
 - DB 저장·커밋, 외부 API 호출, 큐·비동기 작업은 별도 화살표로 드러낸다. 트랜잭션 경계, 실패해도 남는 것, 재시도는 `Note over` 로 적는다. 단, 변경 구간(`rect`) 안이면 `Note` 대신 화살표 메시지로 쓴다.
 
 그림 형식:
 
-- participant 이름은 영문(시스템명·함수명)으로 쓴다. 상자 안 한글은 GitHub 이 폭을 좁게 재서 끝을 자른다("인증번호 발송" → "인증번호 발"). 한글은 화살표 메시지, `alt`·`opt` 조건, `Note` 에만 쓴다.
+- participant 이름은 영문(서비스·시스템 이름)으로 쓴다. 설명이 더 필요하면 `participant Bot as chat-api bot` 처럼 `as` 뒤에 영문 별칭을 붙인다. 상자 안 한글은 GitHub 이 폭을 좁게 재서 끝을 자른다("인증번호 발송" → "인증번호 발"). 한글은 화살표 메시지, `alt`·`opt` 조건, `Note` 에만 쓴다.
 - 한 그림에 participant 는 6개 이하, 메시지는 25자 안팎. 넘치면 흐름을 나눈다.
 - `flowchart` 는 쓰지 않는다(노드 상자의 한글이 잘린다). Mermaid 를 못 쓰는 곳이면 ```text 트리(`├─▶ (예)` / `└─▶ (아니오)`)로 대신한다.
 - 그림 아래 불릿은 그림으로 표현하지 못한 예외만 2~3개 쓴다.

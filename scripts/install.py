@@ -21,6 +21,8 @@ SKILLS = (
     "setup",
     "orchestrator",
     "pr-walkthrough",
+    "sequence-brief",
+    "pr-wait",
     "frontend-design",
 )
 SAFETY_HOOKS = ("block-destructive", "protect-secrets", "require-pr-walkthrough")
