@@ -69,22 +69,23 @@ sequenceDiagram
   participant DB
   participant Payroll as payroll-api
   Partner->>API: POST 회사 개설(partner_id, biz_no)
-  rect rgba(66, 133, 244, 0.15)
-    Note over API: 이번 PR 에서 추가
-    alt 다른 경로로 급여를 이미 쓰는 회사
-      API-->>Partner: 409 SERVICE_IN_USE
-    else 이 제휴사 구독 이력이 없고 원래 관리자도 아님
-      API-->>Partner: 409 SUBSCRIPTION_NOT_FOUND
-    else 검사 통과
-      API->>API: 저장 단계로 진행
+  alt 다른 경로로 급여를 이미 쓰는 회사
+    rect rgba(66, 133, 244, 0.15)
+      Note over API: 이번 PR 에서 추가
+      API-->>Partner: 409 SERVICE_IN_USE (종료)
     end
+  else 이 제휴사 구독 이력이 없고 원래 관리자도 아님
+    rect rgba(66, 133, 244, 0.15)
+      API-->>Partner: 409 SUBSCRIPTION_NOT_FOUND (종료)
+    end
+  else 검사 통과
+    API->>DB: 관리자·구독 저장 후 커밋
+    opt 급여 대행 구독인 경우
+      API->>Payroll: 급여 시작 요청
+      Note over Payroll: 실패해도 DB 저장은 유지
+    end
+    API-->>Partner: 200 {company_id}
   end
-  API->>DB: 관리자·구독 저장 후 커밋
-  opt 급여 대행 구독인 경우
-    API->>Payroll: 급여 시작 요청
-    Note over Payroll: 실패해도 DB 저장은 유지
-  end
-  API-->>Partner: 200 {company_id}
 ```
 
 그림에 넣을 것:

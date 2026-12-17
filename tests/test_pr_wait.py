@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,12 +14,15 @@ pr_wait = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pr_wait)
 
 
-def snapshot(state="open", events=None, failed=()):
+def snapshot(state="open", events=None, failed=(), failed_ids=None):
+    if failed_ids is None:
+        failed_ids = {name: [] for name in failed}
     return {
         "state": state,
         "head": "abc",
         "events": events or {},
         "failed_checks": list(failed),
+        "failed_check_ids": failed_ids,
     }
 
 
@@ -80,7 +84,9 @@ class WatchTests(unittest.TestCase):
     def test_three_failed_polls_in_a_row_end_with_error(self):
         quiet = snapshot()
         failures = [quiet] + [pr_wait.subprocess.SubprocessError()] * 3
-        with mock.patch.object(pr_wait, "take_snapshot", side_effect=failures), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", side_effect=failures), \
                 mock.patch.object(pr_wait.time, "sleep"), \
                 mock.patch.object(pr_wait, "report") as report:
             self.assertEqual(pr_wait.watch("o/r", 1, 1, 1.0, {}), 2)
@@ -88,7 +94,9 @@ class WatchTests(unittest.TestCase):
 
     def test_first_change_is_reported(self):
         changed = snapshot(events={"inline:1": event("t1")})
-        with mock.patch.object(pr_wait, "take_snapshot", side_effect=[snapshot(), changed]), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", side_effect=[snapshot(), changed]), \
                 mock.patch.object(pr_wait.time, "sleep"), \
                 mock.patch.object(pr_wait, "report") as report:
             self.assertEqual(pr_wait.watch("o/r", 1, 1, 1.0, {}), 0)
@@ -103,18 +111,23 @@ class ReviewFixTests(unittest.TestCase):
 
     def test_pending_review_draft_is_ignored(self):
         def fake_gh(path, env):
-            if path.endswith("/pulls/1"):
+            route = urlsplit(path).path
+            if route.endswith("/pulls/1"):
                 return {"head": {"sha": "abc"}, "state": "open", "merged": False}
-            if path.endswith("/reviews"):
-                return [{"id": 9, "state": "PENDING", "user": {"login": "me"}}]
-            if path.endswith("/check-runs"):
+            if route.endswith("/reviews"):
+                return [
+                    {"id": 9, "state": "PENDING", "user": {"login": "me"}, "body": "draft"},
+                    {"id": 10, "state": "COMMENTED", "submitted_at": "t1", "user": {"login": "bot"}, "body": "ok"},
+                ]
+            if route.endswith("/check-runs"):
                 return {"check_runs": []}
-            if path.endswith("/status"):
+            if route.endswith("/status"):
                 return {"statuses": []}
             return []
 
         with mock.patch.object(pr_wait, "gh_json", side_effect=fake_gh):
-            self.assertEqual(pr_wait.take_snapshot("o/r", 1, {})["events"], {})
+            events = pr_wait.take_snapshot("o/r", 1, {})["events"]
+        self.assertEqual(list(events.keys()), ["review:10"])
 
     def test_broken_lock_file_does_not_block(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,11 +178,114 @@ class SecondRoundTests(unittest.TestCase):
     def test_one_failed_poll_then_recovery_does_not_end_the_wait(self):
         polls = [snapshot(), pr_wait.subprocess.SubprocessError(), snapshot(),
                  pr_wait.subprocess.SubprocessError(), snapshot(state="merged")]
-        with mock.patch.object(pr_wait, "take_snapshot", side_effect=polls), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", side_effect=polls), \
                 mock.patch.object(pr_wait.time, "sleep"), \
                 mock.patch.object(pr_wait, "report") as report:
             self.assertEqual(pr_wait.watch("o/r", 1, 1, 1.0, {}), 0)
         self.assertEqual(report.call_args[0][0]["reason"], "merged")
+
+
+class ThirdRoundReviewTests(unittest.TestCase):
+    def test_same_commit_check_refailure_after_rerun_wakes_up(self):
+        initial_fail = snapshot(failed=["lint"], failed_ids={"lint": ["101"]})
+        rerunning = snapshot(failed=[], failed_ids={})
+        refail = snapshot(failed=["lint"], failed_ids={"lint": ["102"]})
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", side_effect=[initial_fail, rerunning, refail, snapshot(state="closed")]), \
+                mock.patch.object(pr_wait.time, "sleep"), \
+                mock.patch.object(pr_wait, "report") as report:
+            self.assertEqual(pr_wait.watch("o/r", 1, 1, 1.0, {}), 0)
+        payload = report.call_args[0][0]
+        self.assertEqual(payload["reason"], "activity")
+        self.assertEqual(payload["failed_checks"], ["lint"])
+
+    def test_same_commit_new_check_run_id_between_polls_wakes_up_once(self):
+        before = snapshot(failed=["lint"], failed_ids={"lint": ["101"]})
+        same = snapshot(failed=["lint"], failed_ids={"lint": ["101"]})
+        new_id = snapshot(failed=["lint"], failed_ids={"lint": ["102"]})
+        self.assertIsNone(pr_wait.describe_change(before, same))
+        change = pr_wait.describe_change(before, new_id)
+        self.assertEqual(change["failed_checks"], ["lint"])
+
+    def test_resume_reports_review_arrived_during_restart_once(self):
+        initial = snapshot()
+        review_event = {"kind": "review", "id": 5, "author": "bot", "version": "t2", "state": "CHANGES_REQUESTED"}
+        with_review = snapshot(events={"review:5": review_event})
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)):
+            # First run ends on max_hours, saving baseline state
+            clock = iter([0.0, 0.0, 10.0, 10.0])
+            with mock.patch.object(pr_wait, "take_snapshot", return_value=initial), \
+                    mock.patch.object(pr_wait.time, "monotonic", side_effect=lambda: next(clock)), \
+                    mock.patch.object(pr_wait.time, "sleep"), \
+                    mock.patch.object(pr_wait, "report") as r1:
+                self.assertEqual(pr_wait.watch("o/r", 1, 300, 0.001, {}), 0)
+            self.assertEqual(r1.call_args[0][0]["reason"], "max_hours")
+
+            # Restart with --resume catches review that arrived during gap
+            with mock.patch.object(pr_wait, "take_snapshot", return_value=with_review), \
+                    mock.patch.object(pr_wait, "report") as r2:
+                self.assertEqual(pr_wait.watch("o/r", 1, 300, 1.0, {}, resume=True), 0)
+            self.assertEqual(r2.call_args[0][0]["reason"], "activity")
+            self.assertEqual(r2.call_args[0][0]["events"][0]["id"], 5)
+
+            # Second resume with same snapshot does not report again
+            clock2 = iter([0.0, 0.0, 10.0, 10.0])
+            with mock.patch.object(pr_wait, "take_snapshot", return_value=with_review), \
+                    mock.patch.object(pr_wait.time, "monotonic", side_effect=lambda: next(clock2)), \
+                    mock.patch.object(pr_wait.time, "sleep"), \
+                    mock.patch.object(pr_wait, "report") as r3:
+                self.assertEqual(pr_wait.watch("o/r", 1, 300, 0.001, {}, resume=True), 0)
+            self.assertEqual(r3.call_args[0][0]["reason"], "max_hours")
+
+    def test_edited_review_body_wakes_up_without_leaking_body(self):
+        def make_gh(body_text):
+            def fake_gh(path, env):
+                route = urlsplit(path).path
+                if route.endswith("/pulls/1"):
+                    return {"head": {"sha": "abc"}, "state": "open", "merged": False}
+                if route.endswith("/reviews"):
+                    return [{"id": 7, "state": "COMMENTED", "submitted_at": "t1", "user": {"login": "bot"}, "body": body_text}]
+                if route.endswith("/check-runs"):
+                    return {"check_runs": []}
+                if route.endswith("/status"):
+                    return {"statuses": []}
+                return []
+            return fake_gh
+
+        with mock.patch.object(pr_wait, "gh_json", side_effect=make_gh("summary v1")):
+            snap1 = pr_wait.take_snapshot("o/r", 1, {})
+        with mock.patch.object(pr_wait, "gh_json", side_effect=make_gh("summary v2")):
+            snap2 = pr_wait.take_snapshot("o/r", 1, {})
+        change = pr_wait.describe_change(snap1, snap2)
+        self.assertIsNotNone(change)
+        self.assertEqual(change["reason"], "activity")
+        ev = change["events"][0]
+        self.assertNotIn("body", ev)
+        self.assertNotIn("body_hash", ev)
+
+    def test_watch_caps_sleep_to_remaining_deadline_and_skips_extra_poll(self):
+        now = [0.0]
+
+        def fake_monotonic():
+            return now[0]
+
+        def fake_sleep(seconds):
+            now[0] += seconds
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", return_value=snapshot()) as snap_mock, \
+                mock.patch.object(pr_wait.time, "monotonic", side_effect=fake_monotonic), \
+                mock.patch.object(pr_wait.time, "sleep", side_effect=fake_sleep) as sleep_mock, \
+                mock.patch.object(pr_wait, "report") as report:
+            self.assertEqual(pr_wait.watch("o/r", 1, 300, 0.01, {}), 0)
+        self.assertEqual(snap_mock.call_count, 1)
+        sleep_mock.assert_called_once_with(36.0)
+        self.assertEqual(report.call_args[0][0]["reason"], "max_hours")
 
 
 if __name__ == "__main__":
