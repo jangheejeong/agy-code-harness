@@ -94,6 +94,8 @@ check "single-quoted double-quote does not bypass guard" "deny" "$PR_WALKTHROUGH
 check "nested command substitution edit" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit $(gh pr view --json number -q .number) --body-file b.md' "$TMP/without.jsonl")"
 check "nested command substitution create" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'echo $(gh pr create --fill)' "$TMP/without.jsonl")"
 check "double-quoted command substitution denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'url="$(gh pr create --fill)"' "$TMP/without.jsonl")"
+check "double-quoted nested-quote edit substitution denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'url="$(gh pr edit 12 --title "foo" --body-file b.md)"' "$TMP/without.jsonl")"
+check "env -u FOO wrapper before gh pr create denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'env -u FOO gh pr create --fill' "$TMP/without.jsonl")"
 check "multiple command substitutions first denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'echo $(gh pr create --fill) $(date)' "$TMP/without.jsonl")"
 check "single-quoted command substitution allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload "echo '\$(gh pr create --fill)'" "$TMP/without.jsonl")"
 check "redirection 2>&1 before body-file denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 2>&1 --body-file b.md' "$TMP/without.jsonl")"

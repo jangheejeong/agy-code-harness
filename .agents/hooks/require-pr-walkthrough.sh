@@ -90,6 +90,31 @@ REDIR_OP_RE = re.compile(r"^(?:\d*[<>]&-|\d*[<>]&?\d+|\d*>>|\d*<>|&>>|&>|\d*[<>]
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
+def scan_cmd_subst(text: str, start: int):
+    """Scan $(...), <(...), or >(...) starting at start (index of $, <, or >). Returns (inner, end_pos)."""
+    n = len(text)
+    depth = 1
+    j = start + 2
+    in_sq = False
+    in_dq = False
+    while j < n and depth > 0:
+        c = text[j]
+        if not in_sq and c == "\\":
+            j += 2
+            continue
+        if not in_dq and c == "\x27":
+            in_sq = not in_sq
+        elif not in_sq and c == "\"":
+            in_dq = not in_dq
+        elif not in_sq and not in_dq:
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+        j += 1
+    return text[start + 2 : j - 1 if depth == 0 else j], j
+
+
 def extract_substitutions(text: str):
     """Extract command text inside $(...), <(...), >(...), and `...` from double-quoted or unquoted text."""
     subs = []
@@ -114,27 +139,8 @@ def extract_substitutions(text: str):
             i = j + 1
             continue
         if i + 1 < n and ch in ("$", "<", ">") and text[i + 1] == "(":
-            depth = 1
-            j = i + 2
-            in_sq = False
-            in_dq = False
-            while j < n and depth > 0:
-                c = text[j]
-                if not in_sq and c == "\\":
-                    j += 2
-                    continue
-                if not in_dq and c == "\x27":
-                    in_sq = not in_sq
-                elif not in_sq and c == "\"":
-                    in_dq = not in_dq
-                elif not in_sq and not in_dq:
-                    if c == "(":
-                        depth += 1
-                    elif c == ")":
-                        depth -= 1
-                j += 1
-            subs.append(text[i + 2 : j - 1 if depth == 0 else j])
-            i = j
+            inner, i = scan_cmd_subst(text, i)
+            subs.append(inner)
             continue
         i += 1
     return subs
@@ -265,11 +271,10 @@ def parse_commands(script: str, depth: int = 0):
                 i += 1
             i += 1
             continue
-        # Double-quoted string (scan for command substitutions inside)
+        # Double-quoted string (handle nested $(...) and `...` directly so nested quotes do not break scanning)
         if c == "\"":
             has_tok = True
             i += 1
-            start = i
             while i < n and script[i] != "\"":
                 if script[i] == "\\" and i + 1 < n:
                     if script[i + 1] == "\n":
@@ -277,11 +282,26 @@ def parse_commands(script: str, depth: int = 0):
                         continue
                     tok.append(script[i + 1])
                     i += 2
+                elif script[i] == "$" and i + 1 < n and script[i + 1] == "(":
+                    inner, i = scan_cmd_subst(script, i)
+                    extra_subs.append(inner)
+                    tok.append("__SUB__")
+                elif script[i] == "`":
+                    i += 1
+                    buf = []
+                    while i < n and script[i] != "`":
+                        if script[i] == "\\" and i + 1 < n:
+                            buf.append(script[i + 1])
+                            i += 2
+                        else:
+                            buf.append(script[i])
+                            i += 1
+                    extra_subs.append("".join(buf))
+                    tok.append("__SUB__")
+                    i += 1
                 else:
                     tok.append(script[i])
                     i += 1
-            dq_raw = script[start:i]
-            extra_subs.extend(extract_substitutions(dq_raw))
             i += 1
             continue
         # Backtick command substitution
@@ -418,9 +438,12 @@ def is_pr_body_write(tokens: list) -> bool:
         base = os.path.basename(t)
         if base in WRAPPER_CMDS:
             idx += 1
-            # Skip simple flags on wrapper commands (e.g., env -u FOO, command -p)
+            # Skip flags on wrapper commands (including value-taking env flags like -u FOO, -C DIR)
             while idx < len(args) and args[idx].startswith("-"):
+                flag = args[idx]
                 idx += 1
+                if base == "env" and flag in ("-u", "-C", "--unset", "--chdir") and idx < len(args):
+                    idx += 1
             continue
         break
     if idx + 2 >= len(args):
