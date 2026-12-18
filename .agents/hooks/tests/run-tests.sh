@@ -4,6 +4,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 BLOCK="$ROOT/.agents/hooks/block-destructive.sh"
 SECRETS="$ROOT/.agents/hooks/protect-secrets.sh"
+PR_WALKTHROUGH="$ROOT/.agents/hooks/require-pr-walkthrough.sh"
 passed=0
 failed=0
 
@@ -55,6 +56,71 @@ check "env template" "allow" "$SECRETS" '{"toolCall":{"name":"write_file","args"
 check "credential docs" "allow" "$SECRETS" '{"toolCall":{"name":"write_file","args":{"Path":"/tmp/credentials.md"}}}'
 check "source token name" "allow" "$SECRETS" '{"toolCall":{"name":"edit_file","args":{"Path":"/tmp/token_service.py"}}}'
 check "ordinary source" "allow" "$SECRETS" '{"toolCall":{"name":"replace_file_content","args":{"TargetFile":"/tmp/service.py"}}}'
+
+TMP=$(mktemp -d)
+trap 'rm -r "$TMP"' EXIT
+printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"hi"}' > "$TMP/without.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"/Users/mini/.gemini/config/skills/pr-walkthrough/SKILL.md\""}}]}' > "$TMP/with.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"view_file","args":{"AbsolutePath":"/Users/mini/.gemini/config/skills/pr-walkthrough/references/walkthrough-template.md"}}]}' > "$TMP/with-template.jsonl"
+printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"<command-name>/pr-walkthrough</command-name>"}' > "$TMP/with-cmd.jsonl"
+printf '%s\n' '{"step_index":1,"type":"USER_INPUT","content":"please check skills/pr-walkthrough/SKILL.md later"}' > "$TMP/mention-only.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"README.md"}},{"name":"run_command","args":{"CommandLine":"ls .agents/skills/pr-walkthrough/SKILL.md"}}]}' > "$TMP/cross-tool.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"/repo/.agents/skills/pr-walkthrough/SKILL.md.bak"}}]}' > "$TMP/bak-suffix.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"args":{"Path":"/repo/.agents/skills/pr-walkthrough/SKILL.md"},"name":"read_file"}]}' > "$TMP/args-before-name.jsonl"
+printf '%s\n' '{"step_index":2,"type":"PLANNER_RESPONSE","content":"<command-name>/pr-walkthrough</command-name>"}' > "$TMP/non-user-cmd.jsonl"
+pr_payload() {  # $1 command, $2 transcript
+  printf '{"toolCall":{"name":"run_command","args":{"CommandLine":%s}},"transcriptPath":"%s"}' "$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" "$2"
+}
+
+check "pr create without pr-walkthrough" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/without.jsonl")"
+check "pr new alias without pr-walkthrough" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr new --title x --body-file b.md' "$TMP/without.jsonl")"
+check "pr edit body-file without pr-walkthrough" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body-file b.md' "$TMP/without.jsonl")"
+check "pr edit after push" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'git push origin x && gh pr edit 3 -F b.md' "$TMP/without.jsonl")"
+check "pr create with pr-walkthrough" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/with.jsonl")"
+check "pr create help" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --help' "$TMP/without.jsonl")"
+check "pr edit title only" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --title "use -b flag"' "$TMP/without.jsonl")"
+check "commit message mentions pr create" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'git commit -m "docs: gh pr create usage"' "$TMP/without.jsonl")"
+check "pr view" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr view 12 --json body' "$TMP/without.jsonl")"
+check "rtk prefix" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'rtk gh pr create --fill' "$TMP/without.jsonl")"
+check "absolute gh path" "deny" "$PR_WALKTHROUGH" "$(pr_payload '/opt/homebrew/bin/gh pr create --fill' "$TMP/without.jsonl")"
+check "command builtin prefix" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'command gh pr create --fill' "$TMP/without.jsonl")"
+check "env var prefix" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'GH_REPO=o/r gh pr create --fill' "$TMP/without.jsonl")"
+check "line continuation body" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'gh pr edit 12 --title x \\\n  --body-file b.md' "$TMP/without.jsonl")"
+check "heredoc body mentions -h" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'gh pr create --body-file - <<EOF\nCLI 에 -h 옵션 추가\nEOF' "$TMP/without.jsonl")"
+check "quoted title mentions -h" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title "fix -h flag" --body-file b.md' "$TMP/without.jsonl")"
+check "help on another command" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --body-file b.md && ls -h' "$TMP/without.jsonl")"
+check "semicolon inside quoted title" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --title "a;b" --body-file f' "$TMP/without.jsonl")"
+check "single-quoted double-quote does not bypass guard" "deny" "$PR_WALKTHROUGH" "$(pr_payload "echo 'say \"' && gh pr create --title \"x\" --body-file b.md" "$TMP/without.jsonl")"
+check "nested command substitution edit" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit $(gh pr view --json number -q .number) --body-file b.md' "$TMP/without.jsonl")"
+check "nested command substitution create" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'echo $(gh pr create --fill)' "$TMP/without.jsonl")"
+check "double-quoted command substitution denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'url="$(gh pr create --fill)"' "$TMP/without.jsonl")"
+check "double-quoted nested-quote edit substitution denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'url="$(gh pr edit 12 --title "foo" --body-file b.md)"' "$TMP/without.jsonl")"
+check "env -u FOO wrapper before gh pr create denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'env -u FOO gh pr create --fill' "$TMP/without.jsonl")"
+check "multiple command substitutions first denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'echo $(gh pr create --fill) $(date)' "$TMP/without.jsonl")"
+check "single-quoted command substitution allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload "echo '\$(gh pr create --fill)'" "$TMP/without.jsonl")"
+check "redirection 2>&1 before body-file denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 2>&1 --body-file b.md' "$TMP/without.jsonl")"
+check "redirection 2>&1 after body-file denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body-file b.md 2>&1' "$TMP/without.jsonl")"
+check "comment with apostrophe before gh pr create denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'echo ok # don\'t\ngh pr create --fill\necho done # don\'t' "$TMP/without.jsonl")"
+check "quoted heredoc doc example allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload $'cat <<\'EOF\'\ngh pr create --fill\nEOF' "$TMP/without.jsonl")"
+check "quoted heredoc followed by real gh pr create denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'cat <<\'EOF\'\nexample\nEOF\ngh pr create --fill' "$TMP/without.jsonl")"
+check "echo plain gh pr create string allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'echo gh pr create --fill' "$TMP/without.jsonl")"
+check "cross-tool read_file plus run_command denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --fill' "$TMP/cross-tool.jsonl")"
+check "SKILL.md.bak suffix denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --fill' "$TMP/bak-suffix.jsonl")"
+check "args before name in read_file allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --fill' "$TMP/args-before-name.jsonl")"
+check "slash command tag in non-user record denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --fill' "$TMP/non-user-cmd.jsonl")"
+check "comment mentioning gh pr create allowed" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'echo ok # gh pr create --fill' "$TMP/without.jsonl")"
+check "comment mentioning -h does not bypass" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --body-file b.md # fix -h' "$TMP/without.jsonl")"
+check "pr edit -b flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 -b "new body"' "$TMP/without.jsonl")"
+check "pr edit --body flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body "new body"' "$TMP/without.jsonl")"
+check "pr edit --body= flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body="new body"' "$TMP/without.jsonl")"
+check "pr edit --body-file= flag" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr edit 12 --body-file=b.md' "$TMP/without.jsonl")"
+check "pr create with view_file template" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/with-template.jsonl")"
+check "pr create with slash command tag" "allow" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/with-cmd.jsonl")"
+check "plain mention without tool call still denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --title x --body-file b.md' "$TMP/mention-only.jsonl")"
+check "missing transcriptPath denied" "deny" "$PR_WALKTHROUGH" '{"toolCall":{"name":"run_command","args":{"CommandLine":"gh pr create --fill"}}}'
+check "non-existent transcriptPath denied" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh pr create --fill' "$TMP/does-not-exist.jsonl")"
+check "null toolCall fails open cleanly" "allow" "$PR_WALKTHROUGH" '{"toolCall":null}'
+check "pr-walkthrough invalid input fails open" "allow" "$PR_WALKTHROUGH" 'not-json'
 
 printf '%s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

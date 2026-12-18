@@ -5,8 +5,8 @@ Google Antigravity(`agy` CLI, Antigravity App, IDE)의 기본 동작을 덮어�
 ## 구성
 
 - 커스텀 서브에이전트 6개 (`.agents/agents/`): `explorer`, `planner`, `coder`, `tester`, `reviewer`, `documenter`
-- 스킬 8개 (`.agents/skills/`): `plan`, `work`, `review`, `release`, `setup`, `orchestrator`, `pr-walkthrough`, `frontend-design`
-- 안전 훅 2개 (`.agents/hooks/` + `.agents/hooks.json`): 파괴적 명령 차단, 비밀 파일 쓰기 차단
+- 스킬 10개 (`.agents/skills/`): `plan`, `work`, `review`, `release`, `setup`, `orchestrator`, `pr-walkthrough`, `sequence-brief`, `pr-wait`, `frontend-design`
+- 안전 훅 3개 (`.agents/hooks/` + `.agents/hooks.json`): 파괴적 명령 차단, 비밀 파일 쓰기 차단, `pr-walkthrough` 없이 PR 본문 쓰기 차단
 - 설치기 (`scripts/install.py`): 정본을 전역 `~/.gemini/config`에 심볼릭 링크하고 `hooks.json`의 `agy-harness-safety`만 안전하게 병합
 
 수명주기 훅 루프, 디스크 재시도 카운터, 외부 `agy -p` runner, 에이전트 호출 알림, 편집 후 자동 lint는 사용하지 않습니다. 재시도가 필요하면 `orchestrator` 스킬이 대화 안에서 `send_message`로만 조율합니다.
@@ -16,13 +16,15 @@ Google Antigravity(`agy` CLI, Antigravity App, IDE)의 기본 동작을 덮어�
 작은 수정은 메인 에이전트가 직접 처리합니다. 요구사항이나 위험이 있는 변경은 다음 흐름을 사용합니다.
 
 ```text
-plan → work → review → release
+(흐름이 바뀌면 sequence-brief) → plan → work → review → release
 ```
 
 - `plan`: `Plans.md`에 범위와 인수 기준을 정리합니다. (Antigravity 기본 `/plan` 모드와 구분해 `plan` 스킬로 활성화할 수 있습니다.)
 - `work`: 승인된 Phase 하나를 작게 구현합니다. `tester`는 필요할 때만 사용합니다.
 - `review`: 스펙, 보안, 정확성·유지보수성, 성능·운영성의 네 관점을 한 번 검토합니다.
-- `pr-walkthrough`: 사람 리뷰어를 위한 읽기 전용 PR/브랜치 워크스루 아티팩트(TL;DR, Mermaid 흐름도, 가이드 투어, 위험 핫스팟)를 생성합니다. PR 코멘트는 명시적으로 요청할 때만 게시합니다.
+- `pr-walkthrough`: CodeRabbit 워크스루 구조(Walkthrough, 마이그레이션, Changes 표, Sequence Diagram, 리뷰 노력, 봐 주셨으면 하는 곳, 배포)로 한국어 PR 설명을 작성합니다. PR 본문 반영은 사용자 확인 후 `--body-file`로만 수행합니다.
+- `sequence-brief`: 작업을 시작하기 전에 지금 흐름·고친 뒤 흐름·작업 계획을 시퀀스 그림 HTML 아티팩트로 만들고, `reviewer` 검토와 사용자 확인을 받은 뒤 작업합니다.
+- `pr-wait`: 세션에서 PR을 만들면 머지·닫힘까지 5분마다 GitHub을 확인하는 백그라운드 스크립트를 띄웁니다. 조용할 때는 모델 턴을 쓰지 않고 새 리뷰·실패한 검사·머지가 생길 때만 세션을 깨워 대응합니다.
 - `frontend-design`: AI 특유의 뻔한 템플릿을 피하고 의도적인 시각적 방향·타이포그래피·팔레트로 웹 UI를 설계/개선합니다(`anthropics/skills`, Apache-2.0).
 - `release`: 사용자가 명시적으로 요청했을 때만 문서·커밋·푸시·PR을 준비합니다.
 - `orchestrator`: 비단순 작업의 전체 흐름과 수정·재리뷰를 조율합니다. 최초 리뷰를 포함해 최대 3회만 수행합니다.

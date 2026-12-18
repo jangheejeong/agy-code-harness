@@ -5,8 +5,8 @@ A lightweight personal harness for Google Antigravity (`agy` CLI, Antigravity Ap
 ## Components
 
 - 6 custom subagents (`.agents/agents/`): `explorer`, `planner`, `coder`, `tester`, `reviewer`, `documenter`
-- 8 skills (`.agents/skills/`): `plan`, `work`, `review`, `release`, `setup`, `orchestrator`, `pr-walkthrough`, `frontend-design`
-- 2 safety hooks (`.agents/hooks/` + `.agents/hooks.json`): destructive shell command guard and secret-file write guard
+- 10 skills (`.agents/skills/`): `plan`, `work`, `review`, `release`, `setup`, `orchestrator`, `pr-walkthrough`, `sequence-brief`, `pr-wait`, `frontend-design`
+- 3 safety hooks (`.agents/hooks/` + `.agents/hooks.json`): destructive shell command guard, secret-file write guard, and blocking PR body writes without `pr-walkthrough`
 - Installer (`scripts/install.py`): symlinks canonical assets into `~/.gemini/config` and safely merges only the `agy-harness-safety` block into `hooks.json`
 
 No lifecycle hook loops, disk retry counters, external `agy -p` phase runners, agent announcement hooks, or post-edit auto-lint hooks. Bounded retries are coordinated in-conversation by `orchestrator` using `send_message`.
@@ -16,13 +16,15 @@ No lifecycle hook loops, disk retry counters, external `agy -p` phase runners, a
 Small changes stay in the main conversation. For substantive or risky work:
 
 ```text
-plan → work → review → release
+(sequence-brief when a flow changes) → plan → work → review → release
 ```
 
 - `plan`: Writes scope, non-goals, and measurable acceptance criteria to `Plans.md`.
 - `work`: Implements one approved phase with a focused diff (`tester` is optional).
 - `review`: Runs one independent read-only pass across four lenses (spec, security, correctness/maintainability, performance/operability).
-- `pr-walkthrough`: Builds a read-only Antigravity Markdown Artifact (TL;DR, Mermaid flow diagram, guided tour, risk hotspots) to help human reviewers understand a PR or local branch diff; posts `gh pr comment` only when explicitly requested.
+- `pr-walkthrough`: Builds a repository-read-only Korean PR explanation in CodeRabbit walkthrough structure (Walkthrough, migration, grouped Changes table, Sequence Diagrams, review effort, review focus, deployment); applies PR body updates via `--body-file` only after user confirmation (never posts PR comments).
+- `sequence-brief`: Creates a standalone HTML sequence-diagram artifact (current flow, fixed flow, work plan) before work starts, then gets it reviewed and confirmed.
+- `pr-wait`: Starts a background watcher after this session opens a PR; polls GitHub every 5 minutes until merge or close, spends no model tokens while quiet, and wakes the session only for new reviews, failed checks, or merge/close.
 - `frontend-design`: Guides distinctive, intentional visual design, typography, and palettes for web UIs to avoid generic AI templates (adapted from `anthropics/skills`, Apache-2.0).
 - `release`: Prepares docs, commit, push, or PR only on explicit user request.
 - `orchestrator`: Coordinates end-to-end work and at most 3 review attempts including the first.

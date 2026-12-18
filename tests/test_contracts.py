@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -21,6 +22,8 @@ SKILLS = (
     "setup",
     "orchestrator",
     "pr-walkthrough",
+    "sequence-brief",
+    "pr-wait",
     "frontend-design",
 )
 
@@ -64,6 +67,17 @@ class ContractTests(unittest.TestCase):
         skill_text = skill_path.read_text()
         self.assertLessEqual(len(skill_text.splitlines()), 60)
         self.assertIn("./references/walkthrough-template.md", skill_text)
+        template_text = template_path.read_text()
+        for heading in (
+            "## Walkthrough",
+            "## 마이그레이션",
+            "## Changes",
+            "## Sequence Diagram(s)",
+            "## Estimated code review effort",
+            "## 봐 주셨으면 하는 곳",
+            "## 배포",
+        ):
+            self.assertIn(heading, template_text)
         metadata = frontmatter(skill_path)
         self.assertEqual(metadata["name"], "pr-walkthrough")
         self.assertIn("Use", metadata["description"])
@@ -88,7 +102,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("Only `orchestrator`", review)
         self.assertIn("at most three total attempts", orchestrator)
 
-    def test_only_two_safety_hooks_remain(self):
+    def test_only_three_safety_hooks_remain(self):
         hooks = json.loads((ROOT / ".agents/hooks.json").read_text())
         self.assertEqual(set(hooks), {"agy-harness-safety"})
         safety = hooks["agy-harness-safety"]
@@ -103,8 +117,14 @@ class ContractTests(unittest.TestCase):
             [
                 "./hooks/block-destructive.sh",
                 "./hooks/protect-secrets.sh",
+                "./hooks/require-pr-walkthrough.sh",
             ],
         )
+        for cmd in commands:
+            rel = cmd[2:] if cmd.startswith("./") else cmd
+            hook_path = ROOT / ".agents" / rel
+            self.assertTrue(hook_path.is_file(), f"missing hook: {hook_path}")
+            self.assertTrue(os.access(hook_path, os.X_OK), f"hook not executable: {hook_path}")
 
     def test_active_instructions_do_not_reference_claude_or_retired_runtime(self):
         active = [ROOT / ".agents/hooks.json"]

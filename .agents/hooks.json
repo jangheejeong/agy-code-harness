@@ -18,6 +18,15 @@
             "command": "./hooks/protect-secrets.sh"
           }
         ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/require-pr-walkthrough.sh"
+          }
+        ]
       }
     ]
   }
