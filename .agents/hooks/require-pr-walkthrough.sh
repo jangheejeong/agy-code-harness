@@ -33,44 +33,16 @@ block() {
   exit 0
 }
 
-# --- Fast-path command extraction: jq -> python3 -> loud-warn fail-open ---
-if command -v jq >/dev/null 2>&1; then
-  CMD=$(printf '%s' "$INPUT" | jq -r '
-    if type != "object" then ""
-    else ((.toolCall? | objects | .args? | objects | (.CommandLine // .command)) // "") end' 2>/dev/null || true)
-elif command -v python3 >/dev/null 2>&1; then
-  CMD=$(printf '%s' "$INPUT" | python3 -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    if not isinstance(data, dict):
-        sys.exit(0)
-    tc = data.get("toolCall")
-    args = tc.get("args") if isinstance(tc, dict) else None
-    if isinstance(args, dict):
-        val = args.get("CommandLine") or args.get("command") or ""
-        if isinstance(val, str):
-            print(val)
-except Exception:
-    pass
-' 2>/dev/null || true)
-else
-  echo "[require-pr-walkthrough] WARNING: jq and python3 both missing — pr-walkthrough guard is DISABLED" >&2
-  allow
-fi
-
-[ -z "$CMD" ] && allow
-
-# Fast-path: 일반 명령(git status, ls 등)은 gh 나 줄 이어쓰기가 없으면 즉시 통과한다.
-case "$CMD" in
-  *gh*|*\\*) ;;
-  *) allow ;;
-esac
-
 if ! command -v python3 >/dev/null 2>&1; then
   echo "[require-pr-walkthrough] WARNING: python3 missing — pr-walkthrough guard is DISABLED" >&2
   allow
 fi
+
+# 빠른 탈출: gh 뒤 공백/이스케이프/따옴표나 줄 이어쓰기, JSON 유니코드 이스케이프가 없는 일반 명령에서는 파서를 띄우지 않는다.
+case "$INPUT" in
+  *\\u*|*\\U*|*gh[[:space:]\\\"\']*|*g\\*) ;;
+  *) allow ;;
+esac
 
 # python3 로 셸 명령(따옴표·주석·heredoc·리다이렉션·중첩 치환)과 JSONL 대화 기록을 정확히 판정한다.
 # exit 0 = allow, exit 10 = deny
@@ -85,7 +57,7 @@ SKILL_SUFFIXES = (
     "/skills/pr-walkthrough/SKILL.md",
     "/skills/pr-walkthrough/references/walkthrough-template.md",
 )
-CMD_TAG_RE = re.compile(r"<command-name>/?pr-walkthrough</command-name>")
+CMD_TAG_RE = re.compile(r"<command-name>/?([A-Za-z0-9_-]+:)?pr-walkthrough</command-name>")
 REDIR_OP_RE = re.compile(r"^(?:\d*[<>]&-|\d*[<>]&?\d+|\d*>>|\d*<>|&>>|&>|\d*[<>])$")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -550,6 +522,6 @@ sys.exit(main())
 '
 STATUS=$?
 if [ "$STATUS" -eq 10 ]; then
-  block "PR 본문은 pr-walkthrough 스킬로 작성해야 합니다. 먼저 pr-walkthrough 스킬(SKILL.md)을 읽어 본문을 만든 뒤 --body-file 로 다시 시도하세요."
+  block "PR 본문은 pr-walkthrough(플러그인 설치 시 agy-code-harness:pr-walkthrough) 스킬로 작성해야 합니다. 먼저 pr-walkthrough 스킬(SKILL.md)을 읽어 본문을 만든 뒤 --body-file 로 다시 시도하세요."
 fi
 allow

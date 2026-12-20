@@ -49,42 +49,44 @@ def exact_file_match(path: Path, source: Path) -> bool:
     return path.is_file() and not path.is_symlink() and digest(path) == digest(source)
 
 
+def _is_bytecode_cache(rel_parts: Tuple[str, ...]) -> bool:
+    return "__pycache__" in rel_parts or (
+        bool(rel_parts) and rel_parts[-1].endswith((".pyc", ".pyo"))
+    )
+
+
+def _skill_tree_files(directory: Path) -> Optional[List[str]]:
+    if not directory.is_dir() or directory.is_symlink():
+        return None
+    files: List[str] = []
+    for entry in directory.rglob("*"):
+        if entry.is_symlink():
+            return None
+        rel_parts = entry.relative_to(directory).parts
+        if _is_bytecode_cache(rel_parts):
+            continue
+        if entry.is_dir():
+            has_non_cache_child = any(
+                not _is_bytecode_cache(child.relative_to(directory).parts)
+                for child in entry.rglob("*")
+            )
+            if not has_non_cache_child:
+                return None
+            continue
+        if not entry.is_file():
+            return None
+        files.append("/".join(rel_parts))
+    return sorted(files)
+
+
 def exact_skill_dir_match(path: Path, source: Path) -> bool:
-    if not path.is_dir() or path.is_symlink() or not source.is_dir() or source.is_symlink():
+    installed_files = _skill_tree_files(path)
+    source_files = _skill_tree_files(source)
+    if installed_files is None or source_files is None:
         return False
-
-    def collect_tree(root: Path) -> Optional[Dict[Path, Path]]:
-        entries: Dict[Path, Path] = {}
-        stack = [root]
-        while stack:
-            current = stack.pop()
-            for child in current.iterdir():
-                if child.is_symlink():
-                    return None
-                rel = child.relative_to(root)
-                if child.is_dir():
-                    entries[rel] = child
-                    stack.append(child)
-                elif child.is_file():
-                    entries[rel] = child
-                else:
-                    return None
-        return entries
-
-    path_entries = collect_tree(path)
-    source_entries = collect_tree(source)
-    if path_entries is None or source_entries is None:
+    if "SKILL.md" not in source_files or installed_files != source_files:
         return False
-    if set(path_entries) != set(source_entries):
-        return False
-    for rel, source_entry in source_entries.items():
-        path_entry = path_entries[rel]
-        if source_entry.is_dir():
-            if not path_entry.is_dir():
-                return False
-        elif not exact_file_match(path_entry, source_entry):
-            return False
-    return True
+    return all(exact_file_match(path / rel, source / rel) for rel in installed_files)
 
 
 def managed_destination(destination: Path, source: Path, kind: str) -> bool:

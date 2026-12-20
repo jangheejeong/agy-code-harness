@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-20
+
+- `claude-code-harness#8` 개선 사항을 Antigravity 규격에 맞춰 동기화했습니다:
+  - `block-destructive.sh`와 `require-pr-walkthrough.sh`에 JSON 유니코드 이스케이프(`\uXXXX`) 우회를 방어한 빠른 탈출(fast-path)을 추가하고, 일반 명령에서는 파서 서브프로세스를 띄우지 않도록 개선했습니다(플러그인 네임스페이스 `<command-name>` 인식 및 훅 테스트 내 개인 경로 제거 포함).
+  - `scripts/install.py`의 다중 파일 스킬 비교(`exact_skill_dir_match`)가 `__pycache__`/`.pyc`/`.pyo`를 무시하면서도 빈 하위 디렉터리·캐시 전용 디렉터리·심볼릭 링크·불완전 복사본은 거부하도록 보강했습니다.
+  - 6개 서브에이전트의 `model`을 Antigravity 로더가 실제로 인식하는 추상 티어(`pro`, `inherit`, `flash`, `flash_lite`)로 복원하고, 읽기 전용 셸 경계 및 중첩 서브에이전트 금지 지침을 명시했습니다.
+  - `work` 스킬의 리팩터링 패스 fallback 안내, `pr-wait` 스킬의 상대 스크립트 경로(`./scripts/pr_wait.py`), `AGENTS.md.example`의 `sequence-brief`/`pr-walkthrough`/`pr-wait` 안내를 반영했습니다.
+  - 네이티브 Antigravity 플러그인 설치(`agy plugin install`)와 `agy plugin validate --strict .agents` 검증을 지원하는 `.agents/plugin.json`(v1.1.0)을 추가했습니다.
+
 ## 2026-11-21
 
 - `claude-code-harness`를 기반으로 Google Antigravity(`agy` CLI / App / IDE) 전용 하네스 저장소(`agy-code-harness`)를 구성했습니다.

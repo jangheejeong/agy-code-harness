@@ -209,6 +209,51 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse(collision.is_symlink())
                 self.assertFalse((case_global / "agents/planner.md").exists())
 
+    def test_multifile_skill_ignores_pycache_and_rejects_empty_cache_only_and_symlink_entries(self):
+        module = installer()
+        pr_wait_source = ROOT / ".agents/skills/pr-wait"
+
+        workspace_skill = self.workspace / ".agents/skills/pr-wait"
+        shutil.copytree(pr_wait_source, workspace_skill)
+        pycache = workspace_skill / "scripts/__pycache__"
+        pycache.mkdir(parents=True, exist_ok=True)
+        (pycache / "pr_wait.cpython-311.pyc").write_bytes(b"bytecode")
+
+        result = self.install()
+        self.assertFalse(workspace_skill.exists())
+        self.assertEqual(result["managed_duplicates_removed"], 1)
+
+        empty_subdir = Path(self.temporary.name) / "empty-subdir-skill"
+        shutil.copytree(pr_wait_source, empty_subdir)
+        (empty_subdir / "empty-notes").mkdir()
+        self.assertFalse(module.exact_skill_dir_match(empty_subdir, pr_wait_source))
+
+        cache_only_subdir = Path(self.temporary.name) / "cache-only-subdir-skill"
+        shutil.copytree(pr_wait_source, cache_only_subdir)
+        only_cache = cache_only_subdir / "stale-pkg/__pycache__"
+        only_cache.mkdir(parents=True)
+        (only_cache / "orphan.cpython-311.pyc").write_bytes(b"bytecode")
+        self.assertFalse(module.exact_skill_dir_match(cache_only_subdir, pr_wait_source))
+
+        outside_file = Path(self.temporary.name) / "outside.txt"
+        outside_file.write_text("outside")
+        symlink_file_skill = Path(self.temporary.name) / "symlink-file-skill"
+        shutil.copytree(pr_wait_source, symlink_file_skill)
+        (symlink_file_skill / "linked.txt").symlink_to(outside_file)
+        self.assertFalse(module.exact_skill_dir_match(symlink_file_skill, pr_wait_source))
+
+        outside_dir = Path(self.temporary.name) / "outside-dir"
+        outside_dir.mkdir()
+        symlink_dir_skill = Path(self.temporary.name) / "symlink-dir-skill"
+        shutil.copytree(pr_wait_source, symlink_dir_skill)
+        (symlink_dir_skill / "linked-dir").symlink_to(outside_dir, target_is_directory=True)
+        self.assertFalse(module.exact_skill_dir_match(symlink_dir_skill, pr_wait_source))
+
+        partial = Path(self.temporary.name) / "partial-pr-wait"
+        partial.mkdir(parents=True)
+        shutil.copy2(pr_wait_source / "SKILL.md", partial / "SKILL.md")
+        self.assertFalse(module.exact_skill_dir_match(partial, pr_wait_source))
+
 
 if __name__ == "__main__":
     unittest.main()

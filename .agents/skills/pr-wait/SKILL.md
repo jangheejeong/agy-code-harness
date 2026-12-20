@@ -7,8 +7,8 @@ description: Keep answering reviews on a pull request this session opened, until
 
 Watch one PR at a time per session; never spend a model turn while nothing happens.
 
-1. Right after the PR is created (or handed over), start the watcher with `run_command` and `WaitMsBeforeAsync: 500` (so it runs in the background):
-   `python3 ~/.gemini/config/skills/pr-wait/scripts/pr_wait.py --repo <owner/name> --pr <n> [--gh-user <account>] [--resume]`
+1. Right after the PR is created (or handed over), start the watcher with `run_command` and `WaitMsBeforeAsync: 500` (so it runs in the background), running [scripts/pr_wait.py](./scripts/pr_wait.py) relative to this skill's directory (e.g. `~/.gemini/config/skills/pr-wait/scripts/pr_wait.py` when installed globally):
+   `python3 <skill-dir>/scripts/pr_wait.py --repo <owner/name> --pr <n> [--gh-user <account>] [--resume]`
    - It polls every 300 seconds with `gh api`, prints nothing while the PR is quiet, and exits with one JSON line when something changes. Antigravity wakes the session automatically when the background task exits, so do not poll its status, sleep, or set `schedule` timers.
    - Pass `--resume` when restarting after `max_hours` or session resume so the first poll compares against the last saved state and does not miss reviews that arrived while the watcher was stopped.
    - Pass `--gh-user` when the repository needs a non-default `gh` account. The script never prints the token.

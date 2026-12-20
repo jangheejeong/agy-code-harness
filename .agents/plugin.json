@@ -1,0 +1,12 @@
+{
+  "name": "agy-code-harness",
+  "displayName": "Antigravity Code Harness",
+  "version": "1.1.0",
+  "description": "Plan -> Work -> Review -> Release harness with six specialized subagents, ten skills, and three safety hooks.",
+  "author": {
+    "name": "jangheejeong",
+    "url": "https://github.com/jangheejeong"
+  },
+  "homepage": "https://github.com/jangheejeong/agy-code-harness",
+  "repository": "https://github.com/jangheejeong/agy-code-harness"
+}

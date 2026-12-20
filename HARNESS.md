@@ -26,7 +26,7 @@
 
 ### `work`
 
-`coder`가 승인된 Phase 하나만 구현하고 관련 테스트를 실행합니다. 테스트가 통과하면 같은 `coder`가 이번 Phase에서 바뀐 코드에 한해 리팩토링 패스를 한 번 수행합니다. 사소한 diff와 리뷰 수정 회차에는 건너뜁니다. 로그가 길거나 별도의 검증 관점이 필요한 경우에만 `tester`를 호출합니다. `coder`와 `tester`는 커밋이나 푸시를 하지 않습니다.
+`coder`가 승인된 Phase 하나만 구현하고 관련 테스트를 실행합니다. 테스트가 통과하면 같은 `coder`가 이번 Phase에서 바뀐 코드에 한해 리팩터링 패스(`refactoring-patterns`가 설치돼 있으면 활용하고, 없으면 SLAP·내려가기 규칙으로 직접 정리)를 한 번 수행합니다. 사소한 diff와 리뷰 수정 회차에는 건너뜁니다. 로그가 길거나 별도의 검증 관점이 필요한 경우에만 `tester`를 호출합니다. `coder`와 `tester`는 커밋이나 푸시를 하지 않습니다.
 
 ### `review`
 
@@ -69,19 +69,19 @@ GitHub PR이나 로컬 브랜치 diff를 사람 리뷰어가 빠르게 이해할
 
 ---
 
-## 서브에이전트 설정 (Gemini 4)
+## 서브에이전트 설정
 
-| 에이전트 | 모델 | 명령 정책 | 주 역할 |
+| 에이전트 | 모델 (`model`) | 명령 정책 | 주 역할 |
 |---|---|---|---|
-| 메인(권장) | `gemini-4-neon-medium` | - | 사용자와 작업 조율, 작은 작업 직접 처리 |
-| planner | `gemini-4-carbon-high` | `off` | 요구사항·위험·인수 기준 판단 |
-| reviewer | `gemini-4-carbon-high` | `sandbox` | 독립 4관점 리뷰 |
-| coder | `gemini-4-neon-high` | `sandbox` | 승인된 Phase 구현 |
-| tester | `gemini-4-neon-high` | `sandbox` | 선택적 독립 검증 |
-| explorer | `gemini-4-argon-medium` | `sandbox` | 읽기 전용 코드 탐색 |
-| documenter | `gemini-4-argon-low` | `off` | 검증된 동작의 문서 동기화 |
+| 메인(권장) | `gemini-4-neon-medium` / `gemini-4-neon-high` | - | 사용자와 작업 조율, 작은 작업 직접 처리 |
+| planner | `pro` | `off` | 요구사항·위험·인수 기준 판단 |
+| reviewer | `pro` | `sandbox` | 독립 4관점 리뷰 |
+| coder | `inherit` | `sandbox` | 승인된 Phase 구현 (메인 Neon 상속) |
+| tester | `inherit` | `sandbox` | 선택적 독립 검증 (메인 Neon 상속) |
+| explorer | `flash` | `sandbox` | 읽기 전용 코드 탐색 |
+| documenter | `flash_lite` | `off` | 검증된 동작의 문서 동기화 |
 
-서브에이전트 프롬프트에는 역할과 금지사항만 둡니다. 프로젝트 규칙과 인수 기준은 호출할 때 필요한 부분만 전달해 반복 토큰을 줄입니다.
+Antigravity 커스텀 서브에이전트 frontmatter는 추상 모델 티어(`pro`, `inherit`, `flash`, `flash_lite`)만 허용합니다. 프롬프트에는 역할과 금지사항(중첩 서브에이전트 금지, 읽기 전용 경계 등)만 두고, 프로젝트 규칙과 인수 기준은 호출 시 필요한 부분만 전달합니다.
 
 ---
 
@@ -91,7 +91,7 @@ GitHub PR이나 로컬 브랜치 diff를 사람 리뷰어가 빠르게 이해할
 
 - `block-destructive.sh` (`matcher: "run_command"`): 광범위한 삭제(`rm -rf /`, `$HOME`, 시스템 경로), 강제 Git 푸시(`--force`, `-f`, `+refspec`), `git reset --hard origin/*`, 물리 디스크 `dd`를 차단합니다.
 - `protect-secrets.sh` (`matcher: "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"`): `.env`, 개인키, credentials, `mcp_config.json` 같은 비밀 파일 쓰기를 차단합니다.
-- `require-pr-walkthrough.sh` (`matcher: "run_command"`): 같은 세션에서 `pr-walkthrough` 스킬을 실행하지 않았으면 `gh pr create`/`gh pr new`와 본문을 바꾸는 `gh pr edit`를 차단합니다. `gh api`로 본문을 바꾸는 경우는 보지 않습니다.
+- `require-pr-walkthrough.sh` (`matcher: "run_command"`): 같은 세션에서 `pr-walkthrough`(플러그인 설치 시 `agy-code-harness:pr-walkthrough`) 스킬을 실행하지 않았으면 `gh pr create`/`gh pr new`와 본문을 바꾸는 `gh pr edit`을 차단합니다. `gh api`로 본문을 바꾸는 경우는 보지 않습니다.
 
 세 훅은 Antigravity `PreToolUse` JSON 계약을 따르며, 차단 시 `{"decision":"deny","reason":"..."}`, 통과 시 `{"decision":"allow"}`를 출력합니다. 안전 훅은 보조 가드이며 Antigravity의 권한 설정과 터미널 샌드박스를 대신하지 않습니다.
 
@@ -113,15 +113,22 @@ python3 scripts/install.py
 python3 scripts/install.py --workspace /path/to/project --dry-run
 ```
 
+레거시 정리가 필요 없는 새 환경에서는 네이티브 플러그인(`.agents/plugin.json`)으로 설치할 수도 있습니다(훅 중복 실행을 막기 위해 `install.py`와 둘 중 하나만 사용):
+
+```bash
+agy plugin install https://github.com/jangheejeong/agy-code-harness/tree/main/.agents
+```
+
 ---
 
 ## 검증과 문제 해결
 
-저장소 자체 검증은 아래 두 명령이면 충분합니다.
+저장소 자체 검증은 아래 명령으로 확인합니다.
 
 ```bash
 python3 -m unittest discover -s tests -v
 bash .agents/hooks/tests/run-tests.sh
+agy plugin validate --strict .agents
 ```
 
 스킬이나 서브에이전트가 보이지 않으면 새 Antigravity 세션에서 확인하세요. 훅 오류가 나면 `~/.gemini/config/hooks.json`과 프로젝트의 `.agents/hooks.json`을 함께 확인해야 합니다.

@@ -2,10 +2,11 @@
 
 ## Harness workflow
 
+- Use the `sequence-brief` skill before code changes that alter a runtime flow (messages, requests, jobs).
 - Use the `plan` skill when scope, risks, or acceptance criteria are not settled.
 - Use the `work` skill for one approved implementation phase.
 - Use the `review` skill for one independent four-lens review.
-- Use the `release` skill only when the user asks to prepare a reviewed change for delivery.
+- Use the `release` skill only when the user asks to prepare a reviewed change for delivery (`pr-walkthrough` writes PR bodies; `pr-wait` watches open PRs until merge or close).
 - Use the `orchestrator` skill for non-trivial end-to-end coordination and at most three review attempts including the first.
 
 Small changes stay in the main conversation. `tester` and `documenter` subagents are optional. Repository-specific rules and commands belong below this section; do not duplicate the subagent prompt files here.
