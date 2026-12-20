@@ -69,6 +69,8 @@ class ContractTests(unittest.TestCase):
                 self.assertIn("do not", description)
         release = frontmatter(ROOT / ".agents/skills/release/SKILL.md")
         self.assertIn("explicit user invocation", release["description"])
+        release_body = (ROOT / ".agents/skills/release/SKILL.md").read_text()
+        self.assertIn("pr-wait", release_body)
 
     def test_pr_walkthrough_skill_and_reference_template_contract(self):
         skill_path = ROOT / ".agents/skills/pr-walkthrough/SKILL.md"
