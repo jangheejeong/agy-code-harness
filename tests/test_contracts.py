@@ -50,7 +50,10 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(metadata["subagent"], "true")
                 self.assertEqual(metadata["mainAgent"], "false")
                 self.assertNotIn("tools", metadata)
-                self.assertIn("invoke subagents", path.read_text())
+                self.assertRegex(
+                    path.read_text(),
+                    r"(?i)(?:do not|never)[^\n.]*invoke subagents",
+                )
         self.assertIn(
             "read-only inspection",
             (ROOT / ".agents/agents/explorer.md").read_text(),

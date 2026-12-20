@@ -38,9 +38,9 @@ if ! command -v python3 >/dev/null 2>&1; then
   allow
 fi
 
-# 빠른 탈출: gh 뒤 공백/이스케이프/따옴표나 줄 이어쓰기, JSON 유니코드 이스케이프가 없는 일반 명령에서는 파서를 띄우지 않는다.
+# 빠른 탈출: gh 뒤 공백/이스케이프/따옴표/리다이렉션이나 g 분할(\·'), JSON 유니코드 이스케이프가 없는 일반 명령에서는 파서를 띄우지 않는다.
 case "$INPUT" in
-  *\\u*|*\\U*|*gh[[:space:]\\\"\']*|*g\\*) ;;
+  *\\u*|*\\U*|*gh[[:space:]\\\"\'\<\>\&]*|*g\\*|*g\'*) ;;
   *) allow ;;
 esac
 
@@ -58,7 +58,7 @@ SKILL_SUFFIXES = (
     "/skills/pr-walkthrough/references/walkthrough-template.md",
 )
 CMD_TAG_RE = re.compile(r"<command-name>/?([A-Za-z0-9_-]+:)?pr-walkthrough</command-name>")
-REDIR_OP_RE = re.compile(r"^(?:\d*[<>]&-|\d*[<>]&?\d+|\d*>>|\d*<>|&>>|&>|\d*[<>])$")
+REDIR_OP_RE = re.compile(r"^(?:\d*[<>]&-|\d*[<>]&?\d+|\d*<<<|\d*>>|\d*<>|&>>|&>|\d*[<>])$")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 

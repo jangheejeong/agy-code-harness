@@ -135,6 +135,13 @@ check "tab escaped gh pr create blocked" "deny" "$PR_WALKTHROUGH" '{"toolCall":{
 check "single-quoted gh pr create blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload "'gh' pr create --title x --body-file b.md" "$TMP/without.jsonl")"
 check "double-quoted gh pr create blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload '"gh" pr create --title x --body-file b.md' "$TMP/without.jsonl")"
 check "backslash-escaped gh pr create blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'g\h pr create --title x --body-file b.md' "$TMP/without.jsonl")"
+check "single-quote split gh pr create blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload "g'h' pr create --fill" "$TMP/without.jsonl")"
+check "empty single-quote split gh pr create blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload "g''h pr create --fill" "$TMP/without.jsonl")"
+check "adjacent stdout redirection after gh blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh>/dev/null pr create --title x --body-file b.md' "$TMP/without.jsonl")"
+check "adjacent stdin redirection after gh blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh</dev/null pr create --fill' "$TMP/without.jsonl")"
+check "adjacent combined redirection after gh blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh&>/tmp/out pr create --title x --body-file b.md' "$TMP/without.jsonl")"
+check "adjacent heredoc redirection after gh blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload $'gh<<EOF pr create --fill\nhi\nEOF' "$TMP/without.jsonl")"
+check "adjacent here-string redirection after gh blocked" "deny" "$PR_WALKTHROUGH" "$(pr_payload 'gh<<<x pr create --fill' "$TMP/without.jsonl")"
 check "pr-walkthrough invalid input fails open" "allow" "$PR_WALKTHROUGH" 'not-json'
 
 # Realistic PreToolUse envelope containing "rm"/"git"/"dd" in paths/UUID:

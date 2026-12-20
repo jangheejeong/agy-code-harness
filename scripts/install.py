@@ -49,33 +49,40 @@ def exact_file_match(path: Path, source: Path) -> bool:
     return path.is_file() and not path.is_symlink() and digest(path) == digest(source)
 
 
-def _is_bytecode_cache(rel_parts: Tuple[str, ...]) -> bool:
-    return "__pycache__" in rel_parts or (
-        bool(rel_parts) and rel_parts[-1].endswith((".pyc", ".pyo"))
-    )
+def _is_bytecode_file(path: Path) -> bool:
+    return path.name.endswith((".pyc", ".pyo"))
 
 
 def _skill_tree_files(directory: Path) -> Optional[List[str]]:
     if not directory.is_dir() or directory.is_symlink():
         return None
     files: List[str] = []
-    for entry in directory.rglob("*"):
+    dir_has_real_file: Dict[Path, bool] = {}
+    for entry in sorted(directory.rglob("*")):
         if entry.is_symlink():
             return None
-        rel_parts = entry.relative_to(directory).parts
-        if _is_bytecode_cache(rel_parts):
-            continue
+        rel = entry.relative_to(directory)
+        in_pycache = "__pycache__" in rel.parts[:-1]
         if entry.is_dir():
-            has_non_cache_child = any(
-                not _is_bytecode_cache(child.relative_to(directory).parts)
-                for child in entry.rglob("*")
-            )
-            if not has_non_cache_child:
+            if in_pycache:
                 return None
+            if rel.name != "__pycache__":
+                dir_has_real_file.setdefault(rel, False)
             continue
         if not entry.is_file():
             return None
-        files.append("/".join(rel_parts))
+        if in_pycache:
+            if not _is_bytecode_file(entry):
+                return None
+            continue
+        files.append("/".join(rel.parts))
+        parent = rel.parent
+        while parent != Path("."):
+            if parent in dir_has_real_file:
+                dir_has_real_file[parent] = True
+            parent = parent.parent
+    if any(not has_file for has_file in dir_has_real_file.values()):
+        return None
     return sorted(files)
 
 

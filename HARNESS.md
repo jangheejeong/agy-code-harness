@@ -113,7 +113,7 @@ python3 scripts/install.py
 python3 scripts/install.py --workspace /path/to/project --dry-run
 ```
 
-레거시 정리가 필요 없는 새 환경에서는 네이티브 플러그인(`.agents/plugin.json`)으로 설치할 수도 있습니다(훅 중복 실행을 막기 위해 `install.py`와 둘 중 하나만 사용):
+레거시 정리가 필요 없는 새 환경에서는 네이티브 플러그인(`.agents/plugin.json`)으로 설치할 수도 있습니다(스냅샷 설치이므로 `git pull` 즉시 반영되지 않으며, 훅 중복 실행을 막기 위해 `install.py`와 둘 중 하나만 사용):
 
 ```bash
 agy plugin install https://github.com/jangheejeong/agy-code-harness/tree/main/.agents
@@ -131,6 +131,6 @@ bash .agents/hooks/tests/run-tests.sh
 agy plugin validate --strict .agents
 ```
 
-스킬이나 서브에이전트가 보이지 않으면 새 Antigravity 세션에서 확인하세요. 훅 오류가 나면 `~/.gemini/config/hooks.json`과 프로젝트의 `.agents/hooks.json`을 함께 확인해야 합니다.
+스킬이나 서브에이전트가 보이지 않으면 새 Antigravity 세션에서 확인하세요. 훅 오류가 나거나 이중 실행되면 `~/.gemini/config/hooks.json`, 플러그인 설치본(`~/.gemini/config/plugins/`), 프로젝트의 `.agents/hooks.json`을 함께 확인해야 합니다.
 
 모델이나 에이전트 역할을 바꾸면 `.agents/agents/*.md`, `README.md`, 이 문서의 표를 함께 수정하고 계약 테스트를 실행하세요.
