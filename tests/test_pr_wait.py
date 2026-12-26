@@ -372,6 +372,37 @@ class HoldAndApproverTests(unittest.TestCase):
         stale = snapshot(author="owner", head="def", reviews=reviews)
         self.assertEqual(pr_wait.pending_approvers(stale, ("alice", "owner")), ["alice", "owner"])
 
+    def test_held_event_survives_max_hours_and_reports_on_resume(self):
+        now = [0.0]
+
+        def fake_monotonic():
+            return now[0]
+
+        def fake_sleep(seconds):
+            now[0] += seconds
+
+        quiet = snapshot()
+        held_event = snapshot(events={"inline:1": event("t1")}, running=["review"])
+        finished_event = snapshot(events={"inline:1": event("t1")}, running=[])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)):
+            # First run: event arrives while `review` is running, then max_hours expires before hold finishes.
+            with mock.patch.object(pr_wait, "take_snapshot", side_effect=[quiet, held_event]), \
+                    mock.patch.object(pr_wait.time, "monotonic", side_effect=fake_monotonic), \
+                    mock.patch.object(pr_wait.time, "sleep", side_effect=fake_sleep), \
+                    mock.patch.object(pr_wait, "report") as r1:
+                self.assertEqual(pr_wait.watch("o/r", 1, 10, 0.005, {}, max_hold_minutes=40.0), 0)
+            self.assertEqual(r1.call_args[0][0]["reason"], "max_hours")
+
+            # Resume run: review check finished, held event must be reported immediately.
+            with mock.patch.object(pr_wait, "take_snapshot", return_value=finished_event), \
+                    mock.patch.object(pr_wait, "report") as r2:
+                self.assertEqual(pr_wait.watch("o/r", 1, 10, 1.0, {}, resume=True), 0)
+            payload = r2.call_args[0][0]
+            self.assertEqual(payload["reason"], "activity")
+            self.assertEqual(len(payload["events"]), 1)
+            self.assertEqual(payload["events"][0]["id"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

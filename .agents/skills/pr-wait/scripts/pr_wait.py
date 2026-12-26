@@ -446,7 +446,8 @@ def watch(
             save_state(repo, pr, baseline)
             continue
         if is_held(change, current, hold_checks):
-            hold_until = hold_until or min(deadline, time.monotonic() + max_hold_minutes * 60)
+            if hold_until is None:
+                hold_until = min(deadline, time.monotonic() + max_hold_minutes * 60)
             if time.monotonic() < hold_until:
                 continue
             change["held_timeout"] = True
@@ -456,7 +457,7 @@ def watch(
             save_state(repo, pr, current)
         report(dict(change, repo=repo, pr=pr, head=current["head"]))
         return 0
-    save_state(repo, pr, current)
+    save_state(repo, pr, baseline)
     report(dict(waiting_field(current, approvers), reason="max_hours", repo=repo, pr=pr))
     return 0
 
