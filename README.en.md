@@ -29,17 +29,19 @@ Small changes stay in the main conversation. For substantive or risky work:
 - `release`: Prepares docs, commit, push, or PR only on explicit user request.
 - `orchestrator`: Coordinates end-to-end work and at most 3 review attempts including the first.
 
-## Subagent Routing (Gemini 4)
+## Subagent Routing
 
 | Role | Model (`model`) | Execution Policy (`commandExecutionPolicy`) | Purpose |
 |---|---|---|---|
-| Main (recommended) | `gemini-4-neon-medium` | - | Coordination and small direct edits |
-| planner | `gemini-4-carbon-high` | `off` | Scope, risks, and acceptance criteria |
-| reviewer | `gemini-4-carbon-high` | `sandbox` | Independent 4-lens review |
-| coder | `gemini-4-neon-high` | `sandbox` | Implement one approved phase |
-| tester | `gemini-4-neon-high` | `sandbox` | Optional independent verification |
-| explorer | `gemini-4-argon-medium` | `sandbox` | Read-only codebase discovery |
-| documenter | `gemini-4-argon-low` | `off` | Verified documentation sync |
+| Main (recommended) | `gemini-4-neon-medium` / `gemini-4-neon-high` | - | Coordination and small direct edits |
+| planner | `pro` | `off` | Scope, risks, and acceptance criteria |
+| reviewer | `pro` | `sandbox` | Independent 4-lens review |
+| coder | `inherit` | `sandbox` | Implement one approved phase (inherits main Neon) |
+| tester | `inherit` | `sandbox` | Optional independent verification (inherits main Neon) |
+| explorer | `flash` | `sandbox` | Read-only codebase discovery |
+| documenter | `flash_lite` | `off` | Verified documentation sync |
+
+Antigravity custom subagent frontmatter accepts abstract model tiers (`pro`, `inherit`, `flash`, `flash_lite`). Run main sessions on **Gemini 4 Neon** so `coder`/`tester` inherit it while `planner`/`reviewer` use `pro` and `explorer`/`documenter` use `flash`/`flash_lite`.
 
 ## Install
 
@@ -50,9 +52,16 @@ python3 scripts/install.py --dry-run
 python3 scripts/install.py
 ```
 
+On a clean machine that does not need legacy workspace cleanup, you can install `.agents/plugin.json` as a native Antigravity plugin instead (use either `install.py` or `agy plugin install`, not both, to avoid duplicate hook execution):
+
+```bash
+agy plugin install https://github.com/jangheejeong/agy-code-harness/tree/main/.agents
+```
+
 ## Verify
 
 ```bash
 python3 -m unittest discover -s tests -v
 bash .agents/hooks/tests/run-tests.sh
+agy plugin validate --strict .agents
 ```

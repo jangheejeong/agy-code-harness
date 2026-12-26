@@ -7,12 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENTS = {
-    "planner": ("gemini-4-carbon-high", "off"),
-    "reviewer": ("gemini-4-carbon-high", "sandbox"),
-    "coder": ("gemini-4-neon-high", "sandbox"),
-    "tester": ("gemini-4-neon-high", "sandbox"),
-    "explorer": ("gemini-4-argon-medium", "sandbox"),
-    "documenter": ("gemini-4-argon-low", "off"),
+    "planner": ("pro", "off"),
+    "reviewer": ("pro", "sandbox"),
+    "coder": ("inherit", "sandbox"),
+    "tester": ("inherit", "sandbox"),
+    "explorer": ("flash", "sandbox"),
+    "documenter": ("flash_lite", "off"),
 }
 SKILLS = (
     "plan",
@@ -41,7 +41,8 @@ class ContractTests(unittest.TestCase):
     def test_agent_model_and_policy_routing(self):
         for name, expected in AGENTS.items():
             with self.subTest(agent=name):
-                metadata = frontmatter(ROOT / ".agents/agents" / "{}.md".format(name))
+                path = ROOT / ".agents/agents" / "{}.md".format(name)
+                metadata = frontmatter(path)
                 self.assertEqual(
                     (metadata["model"], metadata["commandExecutionPolicy"]),
                     expected,
@@ -49,6 +50,18 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(metadata["subagent"], "true")
                 self.assertEqual(metadata["mainAgent"], "false")
                 self.assertNotIn("tools", metadata)
+                self.assertRegex(
+                    path.read_text(),
+                    r"(?i)(?:do not|never)[^\n.]*invoke subagents",
+                )
+        self.assertIn(
+            "read-only inspection",
+            (ROOT / ".agents/agents/explorer.md").read_text(),
+        )
+        self.assertIn(
+            "read-only git/test inspection only",
+            (ROOT / ".agents/agents/reviewer.md").read_text(),
+        )
 
     def test_skills_have_clear_trigger_boundaries(self):
         for name in SKILLS:
@@ -59,6 +72,8 @@ class ContractTests(unittest.TestCase):
                 self.assertIn("do not", description)
         release = frontmatter(ROOT / ".agents/skills/release/SKILL.md")
         self.assertIn("explicit user invocation", release["description"])
+        release_body = (ROOT / ".agents/skills/release/SKILL.md").read_text()
+        self.assertIn("pr-wait", release_body)
 
     def test_pr_walkthrough_skill_and_reference_template_contract(self):
         skill_path = ROOT / ".agents/skills/pr-walkthrough/SKILL.md"
@@ -143,21 +158,43 @@ class ContractTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, source)
 
+    def test_plugin_manifest_matches_active_assets(self):
+        plugin = json.loads((ROOT / ".agents/plugin.json").read_text())
+        self.assertEqual(plugin["name"], "agy-code-harness")
+        self.assertTrue(plugin.get("version"))
+        self.assertTrue(plugin.get("description"))
+
+        discovered_agents = sorted(
+            path.stem for path in (ROOT / ".agents/agents").glob("*.md")
+        )
+        self.assertEqual(discovered_agents, sorted(AGENTS))
+
+        discovered_skills = sorted(
+            path.parent.name
+            for path in (ROOT / ".agents/skills").glob("*/SKILL.md")
+        )
+        self.assertEqual(discovered_skills, sorted(SKILLS))
+
+        self.assertTrue((ROOT / ".agents/hooks.json").is_file())
+
     def test_user_docs_are_lean_and_match_the_active_contract(self):
         docs = [ROOT / "README.md", ROOT / "README.en.md", ROOT / "HARNESS.md"]
         source = "\n".join(path.read_text() for path in docs)
         for expected in (
-            "gemini-4-carbon-high",
-            "gemini-4-neon-high",
-            "gemini-4-argon-medium",
-            "gemini-4-argon-low",
+            "gemini-4-neon",
+            "`pro`",
+            "`inherit`",
+            "`flash`",
+            "`flash_lite`",
             "네 관점",
             "3",
             "~/.gemini/config",
+            "agy plugin install",
             "pr-walkthrough",
             "frontend-design",
         ):
             self.assertIn(expected, source)
+        self.assertNotIn("gemini-4-argon", source)
         self.assertTrue((ROOT / ".agents/skills/frontend-design/LICENSE.txt").is_file())
         self.assertLessEqual(len((ROOT / "README.md").read_text().splitlines()), 110)
         self.assertLessEqual(len((ROOT / "HARNESS.md").read_text().splitlines()), 150)
