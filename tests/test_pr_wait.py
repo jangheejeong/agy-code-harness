@@ -14,15 +14,27 @@ pr_wait = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pr_wait)
 
 
-def snapshot(state="open", events=None, failed=(), failed_ids=None):
+def snapshot(
+    state="open",
+    events=None,
+    failed=(),
+    failed_ids=None,
+    running=(),
+    author="owner",
+    reviews=(),
+    head="abc",
+):
     if failed_ids is None:
         failed_ids = {name: [] for name in failed}
     return {
         "state": state,
-        "head": "abc",
+        "head": head,
         "events": events or {},
+        "author": author,
+        "reviews": list(reviews),
         "failed_checks": list(failed),
         "failed_check_ids": failed_ids,
+        "running_checks": list(running),
     }
 
 
@@ -286,6 +298,110 @@ class ThirdRoundReviewTests(unittest.TestCase):
         self.assertEqual(snap_mock.call_count, 1)
         sleep_mock.assert_called_once_with(36.0)
         self.assertEqual(report.call_args[0][0]["reason"], "max_hours")
+
+
+class HoldAndApproverTests(unittest.TestCase):
+    def test_activity_is_held_while_review_check_runs_then_reported(self):
+        quiet = snapshot()
+        during = snapshot(events={"inline:1": event("t1")}, running=["review"])
+        finished = snapshot(events={"inline:1": event("t1"), "review:2": event("t2")}, running=[])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", side_effect=[quiet, during, finished]), \
+                mock.patch.object(pr_wait.time, "sleep"), \
+                mock.patch.object(pr_wait, "report") as report:
+            self.assertEqual(pr_wait.watch("o/r", 1, 1, 1.0, {}), 0)
+        payload = report.call_args[0][0]
+        self.assertEqual(payload["reason"], "activity")
+        self.assertEqual(len(payload["events"]), 2)
+        self.assertNotIn("held_timeout", payload)
+
+    def test_merge_is_never_held_even_when_review_check_runs(self):
+        self.assertFalse(
+            pr_wait.is_held({"reason": "merged"}, snapshot(state="merged", running=["review"]), ("review",))
+        )
+
+    def test_hold_timeout_reports_anyway_with_flag(self):
+        now = [0.0]
+
+        def fake_monotonic():
+            return now[0]
+
+        def fake_sleep(seconds):
+            now[0] += seconds
+
+        quiet = snapshot()
+        running_change = snapshot(events={"inline:1": event("t1")}, running=["review"])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(pr_wait, "take_snapshot", side_effect=[quiet, running_change, running_change]), \
+                mock.patch.object(pr_wait.time, "monotonic", side_effect=fake_monotonic), \
+                mock.patch.object(pr_wait.time, "sleep", side_effect=fake_sleep), \
+                mock.patch.object(pr_wait, "report") as report:
+            self.assertEqual(pr_wait.watch("o/r", 1, 60, 1.0, {}, max_hold_minutes=0.5), 0)
+        payload = report.call_args[0][0]
+        self.assertEqual(payload["reason"], "activity")
+        self.assertTrue(payload["held_timeout"])
+
+    def test_author_verdict_parsing_and_approvers(self):
+        self.assertTrue(pr_wait.body_verdict("> **판정: ✅ APPROVE (LGTM)**\nrest"))
+        self.assertTrue(pr_wait.body_verdict("판정: APPROVE"))
+        self.assertFalse(pr_wait.body_verdict("판정: APPROVE 아님"))
+        self.assertFalse(pr_wait.body_verdict("판정: 💬 변경 요청 (COMMENT)"))
+        self.assertIsNone(pr_wait.body_verdict("LGTM without marker"))
+
+        reviews = [
+            {"user": {"login": "alice"}, "state": "APPROVED", "commit_id": "abc", "submitted_at": "2026-12-26T01:00:00Z"},
+            {"user": {"login": "owner"}, "state": "COMMENTED", "commit_id": "abc", "submitted_at": "2026-12-26T02:00:00Z", "body": "> **판정: ✅ APPROVE (LGTM)**"},
+        ]
+        snap = snapshot(author="owner", reviews=reviews, failed=["lint"])
+        update = pr_wait.describe_update(snapshot(), snap, approvers=("alice", "owner"))
+        self.assertEqual(update["reason"], "approved")
+        self.assertEqual(update["failed_checks"], ["lint"])
+
+        # Missing approver appears in waiting_for
+        partial = pr_wait.describe_update(
+            snapshot(),
+            snapshot(author="owner", reviews=[reviews[0]], events={"inline:1": event("t1")}),
+            approvers=("alice", "owner"),
+        )
+        self.assertEqual(partial["reason"], "activity")
+        self.assertEqual(partial["waiting_for"], ["owner"])
+
+        # Approval on old commit does not count on new head
+        stale = snapshot(author="owner", head="def", reviews=reviews)
+        self.assertEqual(pr_wait.pending_approvers(stale, ("alice", "owner")), ["alice", "owner"])
+
+    def test_held_event_survives_max_hours_and_reports_on_resume(self):
+        now = [0.0]
+
+        def fake_monotonic():
+            return now[0]
+
+        def fake_sleep(seconds):
+            now[0] += seconds
+
+        quiet = snapshot()
+        held_event = snapshot(events={"inline:1": event("t1")}, running=["review"])
+        finished_event = snapshot(events={"inline:1": event("t1")}, running=[])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pr_wait, "STATE_DIR", Path(tmp)):
+            # First run: event arrives while `review` is running, then max_hours expires before hold finishes.
+            with mock.patch.object(pr_wait, "take_snapshot", side_effect=[quiet, held_event]), \
+                    mock.patch.object(pr_wait.time, "monotonic", side_effect=fake_monotonic), \
+                    mock.patch.object(pr_wait.time, "sleep", side_effect=fake_sleep), \
+                    mock.patch.object(pr_wait, "report") as r1:
+                self.assertEqual(pr_wait.watch("o/r", 1, 10, 0.005, {}, max_hold_minutes=40.0), 0)
+            self.assertEqual(r1.call_args[0][0]["reason"], "max_hours")
+
+            # Resume run: review check finished, held event must be reported immediately.
+            with mock.patch.object(pr_wait, "take_snapshot", return_value=finished_event), \
+                    mock.patch.object(pr_wait, "report") as r2:
+                self.assertEqual(pr_wait.watch("o/r", 1, 10, 1.0, {}, resume=True), 0)
+            payload = r2.call_args[0][0]
+            self.assertEqual(payload["reason"], "activity")
+            self.assertEqual(len(payload["events"]), 1)
+            self.assertEqual(payload["events"][0]["id"], 1)
 
 
 if __name__ == "__main__":
