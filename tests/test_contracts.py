@@ -84,6 +84,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("./references/walkthrough-template.md", skill_text)
         template_text = template_path.read_text()
         for heading in (
+            "## 유즈케이스",
             "## Walkthrough",
             "## 마이그레이션",
             "## Changes",

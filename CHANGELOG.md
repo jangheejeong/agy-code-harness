@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-26
+
+- `claude-code-harness` v2.3.0(PR #6·#7)의 `pr-walkthrough` 및 `pr-wait` 개선 사항을 Antigravity 규격에 맞게 반영했습니다:
+  - `pr-walkthrough`: 본문 맨 위 **유즈케이스(지금 동작 → 이번 PR 이후)**, Walkthrough 원인→변경 분리, 대표 사례 1개·10단계 안팎·중첩 `alt`/`opt` 금지·앞 맥락·갈래별 그림·"먼저 알아 둘 것"·"드문 경우"·채널별 그림·단일 participant + `(백그라운드 작업)` 자기 화살표·Mermaid `#`/예약어 검증 규칙 반영.
+  - `pr-wait`: 리뷰 check-run 실행 중 깨우기 보류(`--hold-while-running`, `--no-hold`, `--max-hold-minutes`), 지정 리뷰어 전원 승인 감지(`--approver`, PR 작성자 `판정: ✅ APPROVE` 지원, `waiting_for`, `approved` 마일스톤 후 머지/닫힘까지 감시 지속), 리뷰 본문 지적 대응 및 1라운드 모아 1회 push 규칙 반영.
+
 ## 2026-12-20
 
 - `claude-code-harness#8` 개선 사항을 Antigravity 규격에 맞춰 동기화했습니다:
